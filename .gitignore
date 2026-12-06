@@ -1,0 +1,16 @@
+# Binary
+/portdx
+/portdx.exe
+
+# Packaging output
+/dist/
+
+# Test and coverage output
+*.test
+*.out
+coverage.html
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/

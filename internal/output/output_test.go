@@ -1,0 +1,380 @@
+package output
+
+import (
+	"bytes"
+	"net/netip"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"portdx/internal/model"
+)
+
+var ansiPattern = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+func stripANSI(s string) string {
+	return ansiPattern.ReplaceAllString(s, "")
+}
+
+func sampleBinding() model.Binding {
+	return model.Binding{
+		Socket: model.Socket{
+			Proto:  model.TCP,
+			Family: model.V6,
+			Local:  model.Addr{IP: netip.MustParseAddr("::"), Port: 8080},
+			State:  model.Listen,
+		},
+		Processes: []model.Process{{PID: 7, User: "dev", Cmd: "node server.js"}},
+		ReusePort: true,
+		DualStack: true,
+		GroupSize: 3,
+		Conns:     4,
+		CloseWait: 1,
+		TimeWait:  2,
+	}
+}
+
+func connectionBinding() model.Binding {
+	return model.Binding{
+		Socket: model.Socket{
+			Proto:  model.TCP,
+			Family: model.V4,
+			Local:  model.Addr{IP: netip.MustParseAddr("127.0.0.1"), Port: 8080},
+			Remote: model.Addr{IP: netip.MustParseAddr("10.0.0.5"), Port: 51234},
+			State:  model.Established,
+		},
+		Processes: []model.Process{{PID: 9, User: "dev", Cmd: "node"}},
+	}
+}
+
+func hiddenBinding() model.Binding {
+	return model.Binding{
+		Socket: model.Socket{
+			Proto:  model.TCP,
+			Family: model.V4,
+			Local:  model.Addr{IP: netip.MustParseAddr("0.0.0.0"), Port: 22},
+			State:  model.Listen,
+			UID:    0,
+			UIDSet: true,
+		},
+		Hidden:       true,
+		HiddenUser:   "root",
+		HiddenDenied: true,
+	}
+}
+
+func TestTableShowsHiddenOwner(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{hiddenBinding()}, Options{})
+	out := buf.String()
+
+	if !strings.Contains(out, "root") {
+		t.Errorf("table missing socket owner:\n%s", out)
+	}
+	if !strings.Contains(out, "owner hidden (root); run as root") {
+		t.Errorf("table missing hidden-owner note:\n%s", out)
+	}
+	found := false
+	for _, line := range strings.Split(out, "\n") {
+		if !strings.Contains(line, "0.0.0.0:22") {
+			continue
+		}
+		found = true
+		fields := strings.Fields(line)
+		if len(fields) < 7 || fields[5] != "root" || fields[6] != "<hidden>" {
+			t.Errorf("hidden row = %q, want USER root and PROCESS <hidden>", line)
+		}
+	}
+	if !found {
+		t.Errorf("table missing hidden listener:\n%s", out)
+	}
+}
+
+func TestLongShowsHiddenOwner(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{hiddenBinding()}, Options{Long: true})
+	out := buf.String()
+
+	if !strings.Contains(out, "<hidden: root-owned socket>") {
+		t.Errorf("long output missing hidden owner:\n%s", out)
+	}
+	if !strings.Contains(out, "run as root to resolve the PID") {
+		t.Errorf("long output missing sudo hint:\n%s", out)
+	}
+}
+
+func TestJSONIncludesHiddenOwner(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{hiddenBinding()}, Options{JSON: true})
+	out := buf.String()
+
+	for _, want := range []string{`"hidden": true`, `"hidden_user": "root"`, `"hidden_denied": true`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("JSON missing %s:\n%s", want, out)
+		}
+	}
+}
+
+func TestColorTableMatchesPlain(t *testing.T) {
+	cases := []struct {
+		name     string
+		bindings []model.Binding
+		opt      Options
+	}{
+		{"listener", []model.Binding{sampleBinding()}, Options{}},
+		{"connection", []model.Binding{connectionBinding()}, Options{Connections: true}},
+		{"hidden", []model.Binding{hiddenBinding()}, Options{}},
+		{"rdns", func() []model.Binding {
+			b := connectionBinding()
+			b.RemoteHost = "peer.example"
+			return []model.Binding{b}
+		}(), Options{Connections: true, RDNS: true}},
+	}
+
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			var plain, colored bytes.Buffer
+			Print(&plain, tt.bindings, tt.opt)
+			tt.opt.Color = true
+			Print(&colored, tt.bindings, tt.opt)
+			if got, want := stripANSI(colored.String()), plain.String(); got != want {
+				t.Errorf("colored table differs from plain\n-- got --\n%s\n-- want --\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestColorTableHasSemanticColors(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{sampleBinding(), connectionBinding()}, Options{Connections: true, Color: true})
+	out := buf.String()
+
+	for _, want := range []string{
+		"\x1b[1mPORT",            // header
+		"\x1b[1;36m8080",         // port
+		"\x1b[32mLISTEN",         // listening state
+		"\x1b[36mESTABLISHED",    // active state
+		"\x1b[33m10.0.0.5:51234", // LAN peer
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("colored table missing %q:\n%q", want, out)
+		}
+	}
+}
+
+func TestColorTableHonorsNoColor(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{sampleBinding()}, Options{Color: false})
+	if strings.Contains(buf.String(), "\x1b[") {
+		t.Errorf("plain table contains ANSI escapes:\n%q", buf.String())
+	}
+}
+
+func TestRemoteColorRole(t *testing.T) {
+	cases := []struct {
+		addr string
+		want colorRole
+	}{
+		{"8.8.8.8", roleExternal},
+		{"192.168.1.10", roleWarning},
+		{"10.0.0.5", roleWarning},
+		{"127.0.0.1", roleLoopback},
+		{"::1", roleLoopback},
+	}
+	for _, tt := range cases {
+		addr := model.Addr{IP: netip.MustParseAddr(tt.addr), Port: 443}
+		if got := remoteColorRole(addr); got != tt.want {
+			t.Errorf("remoteColorRole(%s) = %v, want %v", tt.addr, got, tt.want)
+		}
+	}
+}
+
+func TestReportSections(t *testing.T) {
+	external := connectionBinding()
+	external.Socket.Remote = model.Addr{IP: netip.MustParseAddr("8.8.8.8"), Port: 443}
+	external.Processes = []model.Process{{PID: 11, User: "dev", Cmd: "curl"}}
+	external.RemoteHost = "dns.google"
+
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{sampleBinding(), connectionBinding(), external}, Options{
+		Report:      true,
+		ReportTitle: "all ports",
+	})
+	out := buf.String()
+
+	for _, want := range []string{
+		"portdx  all ports  report",
+		"1 listener · 2 connections · 1 external peer",
+		"LISTENERS",
+		"CONNECTIONS",
+		"EXTERNAL PEERS",
+		"external 1",
+		"LAN 1",
+		"10.0.0.5:51234",
+		"8.8.8.8:443",
+		"https",
+		"curl",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report missing %q:\n%s", want, out)
+		}
+	}
+
+	order := []string{"LISTENERS", "CONNECTIONS", "EXTERNAL PEERS"}
+	last := -1
+	for _, section := range order {
+		i := strings.Index(out, section)
+		if i < 0 {
+			t.Fatalf("report missing section %q", section)
+		}
+		if i < last {
+			t.Errorf("section %q appears out of order", section)
+		}
+		last = i
+	}
+}
+
+func TestReportOmitsEmptySections(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{sampleBinding()}, Options{Report: true})
+	out := buf.String()
+	if !strings.Contains(out, "LISTENERS") {
+		t.Errorf("report missing listeners section:\n%s", out)
+	}
+	if strings.Contains(out, "CONNECTIONS") || strings.Contains(out, "EXTERNAL PEERS") {
+		t.Errorf("report should omit empty connection/peer sections:\n%s", out)
+	}
+}
+
+func TestReportNoSockets(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, nil, Options{Report: true})
+	if !strings.Contains(buf.String(), "no matching sockets") {
+		t.Errorf("empty report missing placeholder:\n%s", buf.String())
+	}
+}
+
+func TestReportWatchInterval(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{sampleBinding()}, Options{
+		Report:        true,
+		WatchInterval: time.Second,
+	})
+	if !strings.Contains(buf.String(), "watch 1s") {
+		t.Errorf("report missing watch interval:\n%s", buf.String())
+	}
+}
+
+func TestReportColorMatchesPlain(t *testing.T) {
+	bindings := []model.Binding{sampleBinding(), connectionBinding()}
+	var plain, colored bytes.Buffer
+	Print(&plain, bindings, Options{Report: true, ReportTitle: "all ports"})
+	Print(&colored, bindings, Options{Report: true, ReportTitle: "all ports", Color: true})
+	if got, want := stripANSI(colored.String()), plain.String(); got != want {
+		t.Errorf("colored report differs from plain\n-- got --\n%s\n-- want --\n%s", got, want)
+	}
+}
+
+func TestNotesFor(t *testing.T) {
+	b := model.Binding{DualStack: true, ReusePort: true, Shared: true, GroupSize: 4}
+	got := strings.Join(notesFor(b), ", ")
+	want := "dual-stack, reuseport x4, shared socket (fork)"
+	if got != want {
+		t.Errorf("notes = %q, want %q", got, want)
+	}
+}
+
+func TestTableIncludesNotes(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{sampleBinding()}, Options{})
+	out := buf.String()
+
+	if !strings.Contains(out, "NOTES") {
+		t.Errorf("table missing NOTES header:\n%s", out)
+	}
+	if !strings.Contains(out, "reuseport x3") {
+		t.Errorf("table missing reuseport note:\n%s", out)
+	}
+	if !strings.Contains(out, "dual-stack") {
+		t.Errorf("table missing dual-stack note:\n%s", out)
+	}
+}
+
+func TestJSONIncludesGrouping(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{sampleBinding()}, Options{JSON: true})
+	out := buf.String()
+
+	for _, want := range []string{`"reuse_port": true`, `"dual_stack": true`, `"group_size": 3`, `"name": "node"`, `"active_connections": 4`, `"close_wait": 1`, `"time_wait": 2`, `"notes"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("JSON missing %s:\n%s", want, out)
+		}
+	}
+}
+
+func TestListenerTableShowsConns(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{sampleBinding()}, Options{})
+	out := buf.String()
+	if !strings.Contains(out, "CONNS") {
+		t.Errorf("listener table missing CONNS header:\n%s", out)
+	}
+	if !strings.Contains(out, "close_wait 1") || !strings.Contains(out, "time_wait 2") {
+		t.Errorf("listener table missing connection notes:\n%s", out)
+	}
+}
+
+func TestConnectionTableShowsRemote(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{connectionBinding()}, Options{Connections: true})
+	out := buf.String()
+	if !strings.Contains(out, "REMOTE") {
+		t.Errorf("connection table missing REMOTE header:\n%s", out)
+	}
+	if !strings.Contains(out, "10.0.0.5:51234") {
+		t.Errorf("connection table missing remote peer:\n%s", out)
+	}
+	if strings.Contains(out, "CONNS") {
+		t.Errorf("connection table should not show CONNS:\n%s", out)
+	}
+}
+
+func TestConnectionTableShowsRemoteHost(t *testing.T) {
+	b := connectionBinding()
+	b.RemoteHost = "peer.example"
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{b}, Options{Connections: true})
+	out := buf.String()
+	if !strings.Contains(out, "HOST") || !strings.Contains(out, "peer.example") {
+		t.Errorf("connection table missing remote host:\n%s", out)
+	}
+}
+
+func TestConnectionTableShowsHostColumnWhenRDNSEnabled(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{connectionBinding()}, Options{Connections: true, RDNS: true})
+	if !strings.Contains(buf.String(), "HOST") {
+		t.Errorf("connection table missing HOST column with --rdns:\n%s", buf.String())
+	}
+}
+
+func TestJSONIncludesRemoteHost(t *testing.T) {
+	b := connectionBinding()
+	b.RemoteHost = "peer.example"
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{b}, Options{JSON: true})
+	if !strings.Contains(buf.String(), `"remote_host": "peer.example"`) {
+		t.Errorf("JSON missing remote_host:\n%s", buf.String())
+	}
+}
+
+func TestLongIncludesRemoteHost(t *testing.T) {
+	b := connectionBinding()
+	b.RemoteHost = "peer.example"
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{b}, Options{Long: true})
+	if !strings.Contains(buf.String(), "host      peer.example") {
+		t.Errorf("long output missing remote host:\n%s", buf.String())
+	}
+}

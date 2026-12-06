@@ -1,0 +1,254 @@
+.TH PORTDX 1 "2026-12-06" "portdx 0.9.10" "User Commands"
+.SH NAME
+portdx \- find and free TCP/UDP ports
+.SH SYNOPSIS
+.B portdx
+[\fIPORT\fR ...] [\fIOPTIONS\fR]
+.br
+.B portdx
+[\fIOPTIONS\fR]
+.SH DESCRIPTION
+.B portdx
+finds the process behind a TCP or UDP port, shows the connections and outbound
+peers associated with that listener, and can terminate the listener safely.
+It also provides a live terminal UI and a grouped human-readable report.
+.PP
+A port may be specified as
+.IR 3000 ,
+.IR :3000 ,
+a range
+.RI ( 8080\-8090 ),
+or a comma-separated list
+.RI ( 3000,8080,5432 ).
+.PP
+With no port arguments, read-only inspection defaults to all listening sockets,
+as if
+.B \-\-all
+was given. Action flags such as
+.B \-\-kill
+and
+.B \-\-check
+still require an explicit port.
+.SH OPTIONS
+.TP
+.BR \-a ", " \-\-all
+List all listening sockets. This is the default when no ports are supplied in a
+read-only mode.
+.TP
+.BR \-u ", " \-\-udp
+Include UDP sockets. TCP is the default.
+.TP
+.BR \-l ", " \-\-long
+Show detailed output: command, working directory, start time, and parent PID.
+.TP
+.BR \-c ", " \-\-connections
+Include established, close-wait, and time-wait sockets. Listener rows are
+listed first; connection rows follow, grouped by local service, state, and
+remote peer.
+.TP
+.B \-\-report
+Print a grouped human report with
+\fBLISTENERS\fR, \fBCONNECTIONS\fR, and \fBEXTERNAL PEERS\fR sections. The
+report includes connection counts and external/LAN/loopback
+breakdowns. It implies connection data even without
+.BR \-\-connections .
+.TP
+.B \-\-watch
+Refresh the report continuously. Implies
+.BR \-\-report .
+Requires an interactive terminal. Stop with
+.BR Ctrl+C .
+.TP
+.BI \-\-refresh= DURATION
+Set the TUI or watch refresh interval. The default is 1 second for the TUI and
+.B \-\-watch
+uses that same default. Examples:
+.IR 500ms ,
+.IR 2s .
+A value of
+.I 0
+disables automatic refresh in the TUI and is invalid with
+.BR \-\-watch .
+.TP
+.B \-\-rdns
+Resolve remote peer addresses with reverse DNS. Lookups run in the background
+in the TUI and are cached per IP; PTR names are informational and should not be
+treated as trusted identity.
+.TP
+.B \-\-json
+Print machine-readable JSON (schema version 1).
+.TP
+.B \-\-porcelain
+Print owner PIDs only, one per line.
+.TP
+.B \-\-quiet
+Suppress normal output and use the exit status only.
+.TP
+.BR \-k ", " \-\-kill
+Terminate the listener. A confirmation is requested unless
+.B \-\-force
+is used.
+.TP
+.B \-\-force
+Skip the confirmation prompt and the refusal to kill system processes.
+.TP
+.B \-\-dry-run
+Show what would be killed without sending a signal.
+.TP
+.B \-\-tree
+Signal the whole process group rather than only the owner PID.
+.TP
+.BI \-\-signal= NAME
+First signal to send when killing. The default is
+.BR TERM .
+.TP
+.BI \-\-timeout= DURATION
+Grace period before
+.BR KILL ,
+or the wait timeout for
+.B \-\-wait-free
+and
+.BR \-\-wait-open .
+The default is 5 seconds.
+.TP
+.B \-\-wait-free
+Block until the selected port has no listener.
+.TP
+.B \-\-wait-open
+Block until a listener appears on the selected port.
+.TP
+.B \-\-check
+Attempt to bind the selected port and report whether it is available.
+.TP
+.B \-\-tui
+Open the full-screen interactive view. Linux and macOS only.
+.TP
+.BI \-\-color= WHEN
+Color mode:
+.BR auto ,
+.BR always ,
+or
+.BR never .
+The default,
+.BR auto ,
+enables color only when standard output is a terminal.
+.B \-\-color=always
+is useful for screenshots and CI logs.
+.TP
+.B \-\-no-color
+Disable color. Equivalent to
+.BR \-\-color=never .
+.TP
+.BI \-\-backend= NAME
+Select the backend. On Linux use
+.B netlink
+or
+.BR proc ;
+on macOS use
+.BR lsof .
+.TP
+.B \-\-debug
+Print backend diagnostics to standard error.
+.TP
+.BR \-h ", " \-\-help
+Show command help.
+.TP
+.BR \-v ", " \-\-version
+Show the version.
+.SH EXAMPLES
+.TP
+.B portdx
+List every listening socket.
+.TP
+.B portdx 3000
+Show who owns port 3000.
+.TP
+.B portdx --connections 443
+Show listeners and connections for port 443.
+.TP
+.B portdx --report
+Print the grouped report for all sockets.
+.TP
+.B portdx --watch --refresh 2s
+Refresh the grouped report every two seconds.
+.TP
+.B portdx 3000 --kill
+Terminate the listener on port 3000 after confirmation.
+.TP
+.B portdx 8080 --wait-free --timeout 30
+Wait up to 30 seconds for port 8080 to become free.
+.SH OUTPUT
+The default table contains one row per listener or connection. Listener rows
+show the port, protocol, address, state, owner, process, connection count, age,
+and notes. Connection rows replace the connection count with the remote peer.
+Common notes include
+.BR reuseport ,
+.BR dual-stack ,
+.BR "shared socket" ,
+.BR forwarded ,
+and
+.BR "owner hidden" .
+.PP
+The
+.B \-\-report
+sections are:
+.TP
+.B LISTENERS
+Listening services with connection counts and remote-scope breakdowns.
+.TP
+.B CONNECTIONS
+Non-listening sockets, grouped by local service, state, and peer.
+.TP
+.B EXTERNAL PEERS
+Unique external endpoints with service name, connection count, applications,
+and optional PTR hostname.
+.PP
+JSON output is stable and intended for scripting. Porcelain output is limited
+to owner PIDs. Both are unaffected by color settings.
+.SH EXIT STATUS
+.TP
+.B 0
+Found or success.
+.TP
+.B 1
+Not found, not bindable, or still busy.
+.TP
+.B 2
+Usage or backend error.
+.TP
+.B 3
+Permission denied.
+.TP
+.B 4
+Refused to kill.
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+Disable color unless
+.B \-\-color=always
+is explicitly requested.
+.TP
+.B TERM
+If set to
+.BR dumb ,
+color is disabled.
+.SH NOTES
+On Linux, resolving a socket to a PID requires reading
+.I /proc/<pid>/fd
+A non-root user cannot inspect another user's file descriptors, so root-owned
+services such as sshd or nginx can appear as hidden. Run
+.B portdx
+with
+.B sudo
+to resolve those PIDs. The socket owner UID is still reported.
+.PP
+On macOS the backend uses
+.BR lsof .
+Killing is limited to listening sockets. A PID-reuse check is performed before
+signaling.
+.SH SEE ALSO
+.BR lsof (8),
+.BR ss (8),
+.BR netstat (8)
+.SH AUTHOR
+Devin Atencio

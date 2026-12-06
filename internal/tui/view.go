@@ -1,0 +1,1405 @@
+//go:build linux || darwin
+
+package tui
+
+import (
+	"bytes"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/mattn/go-runewidth"
+
+	"portdx/internal/model"
+	"portdx/internal/output"
+)
+
+type role uint8
+
+const (
+	roleDefault role = iota
+	roleHeader
+	roleMuted
+	roleAccent
+	roleListen
+	roleConn
+	roleNote
+	roleError
+	roleSelected
+)
+
+const (
+	ansiReset   = "\x1b[0m"
+	ansiBold    = "\x1b[1m"
+	ansiDim     = "\x1b[2m"
+	ansiReverse = "\x1b[7m"
+	ansiRed     = "\x1b[31m"
+	ansiGreen   = "\x1b[32m"
+	ansiYellow  = "\x1b[33m"
+	ansiCyan    = "\x1b[36m"
+)
+
+type theme struct {
+	color bool
+}
+
+func (t theme) paint(r role, s string) string {
+	if !t.color || s == "" {
+		return s
+	}
+	switch r {
+	case roleHeader:
+		return ansiBold + s + ansiReset
+	case roleMuted:
+		return ansiDim + s + ansiReset
+	case roleAccent:
+		return ansiBold + ansiCyan + s + ansiReset
+	case roleListen:
+		return ansiGreen + s + ansiReset
+	case roleConn:
+		return ansiCyan + s + ansiReset
+	case roleNote:
+		return ansiYellow + s + ansiReset
+	case roleError:
+		return ansiRed + s + ansiReset
+	case roleSelected:
+		return ansiReverse + s + ansiReset
+	default:
+		return s
+	}
+}
+
+type segment struct {
+	kind role
+	text string
+}
+
+type row struct {
+	segs []segment
+}
+
+func (r *row) add(kind role, s string) {
+	if s == "" {
+		return
+	}
+	if n := len(r.segs); n > 0 && r.segs[n-1].kind == kind {
+		r.segs[n-1].text += s
+		return
+	}
+	r.segs = append(r.segs, segment{kind: kind, text: s})
+}
+
+func (r *row) width() int {
+	n := 0
+	for _, s := range r.segs {
+		n += textWidth(s.text)
+	}
+	return n
+}
+
+func (r *row) padTo(w int) {
+	if n := w - r.width(); n > 0 {
+		r.add(roleDefault, strings.Repeat(" ", n))
+	}
+}
+
+func (r *row) render(t theme) string {
+	var b strings.Builder
+	for _, s := range r.segs {
+		b.WriteString(t.paint(s.kind, s.text))
+	}
+	return b.String()
+}
+
+func (r *row) finish(t theme, w int) string {
+	r.padTo(w)
+	return r.render(t)
+}
+
+// View implements tea.Model.
+func (m *Model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	v.WindowTitle = "portdx"
+	return v
+}
+
+func (m *Model) render() string {
+	w, h := m.width, m.height
+	if w <= 0 {
+		w = 80
+	}
+	if h <= 0 {
+		h = 24
+	}
+	m.width, m.height = w, h
+
+	if w < 72 || h < 8 {
+		return truncate("terminal too small (need at least 72x8)", w)
+	}
+	if m.help {
+		return m.renderHelp(w, h)
+	}
+	if m.summary {
+		return m.renderSummary(w, h)
+	}
+	if m.details {
+		return m.renderDetails(w, h)
+	}
+	if m.twoPane() {
+		if m.zoom {
+			return m.renderTable(w, h)
+		}
+		return m.renderTwoPane(w, h)
+	}
+	if m.activePane() == paneConnections && w < 80 {
+		return truncate("widen terminal for connections view (80+ columns)", w)
+	}
+	return m.renderTable(w, h)
+}
+
+// renderTable draws the single-pane fallback (listeners or connections).
+func (m *Model) renderTable(w, h int) string {
+	connections := m.activePane() == paneConnections
+	rows := m.activeRows()
+
+	lines := make([]string, 0, h)
+	lines = append(lines, m.headerLine(w, connections), m.separator(w), m.columnHeader(w, connections))
+
+	start := m.activeOff()
+	end := start + m.rows()
+	if end > len(rows) {
+		end = len(rows)
+	}
+	for i := start; i < end; i++ {
+		lines = append(lines, m.rowLine(i, rows[i], w, connections))
+	}
+	if len(rows) == 0 {
+		msg := "  no listeners match"
+		if connections {
+			msg = "  no connections match"
+		}
+		if m.lastRefresh.IsZero() && m.loading {
+			msg = "  loading..."
+		}
+		lines = append(lines, m.style.paint(roleMuted, pad(msg, w)))
+	}
+	for len(lines) < h-3 {
+		lines = append(lines, "")
+	}
+	lines = append(lines, m.separator(w), m.statusLine(w), m.footerLine(w, connections))
+	if len(lines) > h {
+		lines = lines[:h]
+	}
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) headerLine(w int, connections bool) string {
+	r := &row{}
+	r.add(roleAccent, "portdx")
+	r.add(roleDefault, "  ")
+	r.add(roleHeader, m.opt.Title)
+	r.add(roleDefault, "  ")
+
+	mode := "listeners"
+	noun := "listener(s)"
+	if connections {
+		mode = "connections"
+		noun = "connection(s)"
+	}
+	if m.allConns {
+		mode = "all connections"
+	}
+	if m.outboundOnly {
+		mode = "outbound"
+	}
+	r.add(roleAccent, mode)
+	if m.zoom {
+		r.add(roleMuted, " (zoom)")
+	}
+	if m.appScope {
+		r.add(roleMuted, " (app)")
+	}
+	if m.rdnsOn {
+		r.add(roleMuted, " (dns)")
+	}
+
+	m.addRight(r, fmt.Sprintf("%d %s", len(m.activeRows()), noun), w)
+	return r.finish(m.style, w)
+}
+
+func (m *Model) addRight(r *row, right string, width int) {
+	available := width - r.width()
+	if available <= 1 {
+		return
+	}
+	right = truncate(right, available-1)
+	if right == "" {
+		return
+	}
+	gap := available - textWidth(right)
+	if gap < 1 {
+		gap = 1
+	}
+	r.add(roleDefault, strings.Repeat(" ", gap))
+	r.add(roleMuted, right)
+}
+
+func (m *Model) separator(w int) string {
+	if w < 1 {
+		return ""
+	}
+	return m.style.paint(roleMuted, strings.Repeat("─", w))
+}
+
+type tableLayout struct {
+	procWidth    int
+	localWidth   int
+	remoteWidth  int
+	addressWidth int
+	showUser     bool
+	showAge      bool
+	showNotes    bool
+	connections  bool
+}
+
+func layoutFor(width int, connections bool) tableLayout {
+	l := tableLayout{connections: connections}
+
+	if connections {
+		// marker(2) + port(6) + proto(5) + state(12) + pid(7) plus
+		// separators. LOCAL and REMOTE get the space left after a minimum
+		// process column, so wide terminals show full IPv6 peers instead of
+		// truncating the port.
+		l.showUser = width >= 115
+		l.showAge = width >= 130
+		l.showNotes = width >= 150
+		fixed := 38
+		if l.showUser {
+			fixed += 10
+		}
+		if l.showAge {
+			fixed += 8
+		}
+		procMin := 6
+		if width >= 100 {
+			procMin = 12
+		}
+		if width >= 140 {
+			procMin = 14
+		}
+		addrBudget := width - fixed - procMin
+		if addrBudget > 94 {
+			addrBudget = 94 // two maximum-length IPv6 addr:port strings
+		}
+		if addrBudget < 36 {
+			addrBudget = 36
+		}
+		l.localWidth = addrBudget / 2
+		l.remoteWidth = addrBudget - l.localWidth
+		l.procWidth = width - fixed - addrBudget
+	} else {
+		// marker(2) + port(6) + proto(5) + state(12) + pid(7) + CONNS(6)
+		// plus separators.
+		l.showUser = width >= 100
+		l.showAge = width >= 115
+		l.showNotes = width >= 140
+		fixed := 44
+		if l.showUser {
+			fixed += 10
+		}
+		if l.showAge {
+			fixed += 8
+		}
+		procMin := 8
+		if width >= 100 {
+			procMin = 14
+		}
+		addrBudget := width - fixed - procMin
+		if addrBudget > 47 {
+			addrBudget = 47 // maximum-length IPv6 addr:port
+		}
+		if addrBudget < 22 {
+			addrBudget = 22
+		}
+		l.addressWidth = addrBudget
+		l.procWidth = width - fixed - addrBudget
+	}
+
+	if l.procWidth > 40 {
+		l.procWidth = 40
+	}
+	if l.procWidth < 6 {
+		l.procWidth = 6
+	}
+	return l
+}
+
+func addCol(r *row, kind role, s string, width int) {
+	r.add(kind, pad(s, width))
+}
+
+func (m *Model) columnHeader(w int, connections bool) string {
+	l := layoutFor(w, connections)
+
+	r := &row{}
+	r.add(roleHeader, "  ")
+	addCol(r, roleHeader, "PORT", 6)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "PROTO", 5)
+	r.add(roleDefault, " ")
+	if connections {
+		addCol(r, roleHeader, "LOCAL", l.localWidth)
+		r.add(roleDefault, " ")
+		addCol(r, roleHeader, "REMOTE", l.remoteWidth)
+	} else {
+		addCol(r, roleHeader, "ADDRESS", l.addressWidth)
+	}
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "STATE", 12)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "PID", 7)
+	r.add(roleDefault, " ")
+	if l.showUser {
+		addCol(r, roleHeader, "USER", 9)
+		r.add(roleDefault, " ")
+	}
+	addCol(r, roleHeader, "PROCESS", l.procWidth)
+	if l.showAge {
+		r.add(roleDefault, " ")
+		addCol(r, roleHeader, "AGE", 7)
+	}
+	if !connections {
+		r.add(roleDefault, " ")
+		addCol(r, roleHeader, "CONNS", 6)
+	}
+	if l.showNotes {
+		r.add(roleDefault, " ")
+		addCol(r, roleHeader, "NOTES", 5)
+	}
+	return r.finish(m.style, w)
+}
+
+func (m *Model) rowLine(i int, b model.Binding, w int, connections bool) string {
+	l := layoutFor(w, connections)
+
+	marker := " "
+	if i == m.activeSel() {
+		marker = ">"
+	}
+
+	pid, user, cmd, age := "-", "-", "-", "-"
+	if len(b.Processes) > 0 {
+		p := b.Processes[0]
+		pid = strconv.Itoa(p.PID)
+		user = p.User
+		if user == "" {
+			user = "-"
+		}
+		if len(b.Processes) > 1 {
+			cmd = fmt.Sprintf("%s (+%d)", p.DisplayName(), len(b.Processes)-1)
+		} else {
+			cmd = p.DisplayName()
+		}
+		if !p.Start.IsZero() {
+			age = humanAge(time.Since(p.Start))
+		}
+	} else if b.Hidden {
+		user = "?"
+		cmd = "<hidden>"
+		age = "?"
+		if b.HiddenUser != "" {
+			user = b.HiddenUser
+		}
+		if b.HiddenDenied {
+			cmd = "<hidden: sudo>"
+		}
+	}
+
+	r := &row{}
+	r.add(roleMuted, marker)
+	r.add(roleDefault, " ")
+	addCol(r, roleAccent, strconv.Itoa(int(b.Socket.Local.Port)), 6)
+	r.add(roleDefault, " ")
+	addCol(r, roleMuted, b.Socket.Proto.String(), 5)
+	r.add(roleDefault, " ")
+	if connections {
+		addCol(r, roleDefault, b.Socket.Local.String(), l.localWidth)
+		r.add(roleDefault, " ")
+		remote := "-"
+		if b.Socket.Remote.Port != 0 {
+			remote = m.remoteDisplay(b.Socket.Remote, l.remoteWidth)
+		}
+		addCol(r, roleDefault, remote, l.remoteWidth)
+	} else {
+		addCol(r, roleDefault, b.Socket.Local.String(), l.addressWidth)
+	}
+	r.add(roleDefault, " ")
+	addCol(r, stateRole(b.Socket.State), string(b.Socket.State), 12)
+	r.add(roleDefault, " ")
+	addCol(r, roleDefault, pid, 7)
+	r.add(roleDefault, " ")
+	if l.showUser {
+		addCol(r, roleMuted, user, 9)
+		r.add(roleDefault, " ")
+	}
+	addCol(r, roleDefault, cmd, l.procWidth)
+	if l.showAge {
+		r.add(roleDefault, " ")
+		addCol(r, roleMuted, age, 7)
+	}
+	if !connections {
+		r.add(roleDefault, " ")
+		addCol(r, roleConn, strconv.Itoa(b.Conns), 6)
+	}
+	if l.showNotes {
+		notes := noteText(b)
+		if budget := w - r.width() - 1; budget > 0 && notes != "" {
+			r.add(roleDefault, " ")
+			r.add(roleNote, truncate(notes, budget))
+		}
+	}
+
+	if i == m.activeSel() {
+		plain := r.finish(theme{color: false}, w)
+		return m.style.paint(roleSelected, plain)
+	}
+	return r.finish(m.style, w)
+}
+
+func (m *Model) statusLine(w int) string {
+	if m.summary {
+		left := m.currentStatus()
+		if left == "" && m.filter != "" {
+			left = "filter " + strconv.Quote(m.filter)
+		}
+		right := ""
+		if !m.lastRefresh.IsZero() {
+			right = "updated " + humanAge(time.Since(m.lastRefresh))
+		}
+		r := &row{}
+		kind := roleMuted
+		if isErrorStatus(left) {
+			kind = roleError
+		}
+		r.add(kind, "  "+left)
+		m.addRight(r, right, w)
+		return r.finish(m.style, w)
+	}
+
+	left := m.currentStatus()
+	if left == "" {
+		switch {
+		case m.paused:
+			left = "paused"
+		case m.lastRefresh.IsZero() && m.loading:
+			left = "loading..."
+		case m.filter != "":
+			left = "filter " + strconv.Quote(m.filter)
+		case m.activePane() == paneConnections && (!m.twoPane() || m.zoom):
+			left = m.peerChurnText()
+			if hint := m.hiddenOwnerHint(); hint != "" {
+				if left != "" {
+					left += " · "
+				}
+				left += hint
+			}
+		default:
+			left = m.hiddenOwnerHint()
+		}
+	}
+
+	right := ""
+	if !m.lastRefresh.IsZero() {
+		right = "updated " + humanAge(time.Since(m.lastRefresh))
+	}
+
+	r := &row{}
+	kind := roleMuted
+	if isErrorStatus(left) {
+		kind = roleError
+	}
+	r.add(kind, "  "+left)
+	m.addRight(r, right, w)
+	return r.finish(m.style, w)
+}
+
+func (m *Model) peerChurnText() string {
+	parts := make([]string, 0, 2)
+	if peers := peerSummary(m.filteredConnections, 2); peers != "" {
+		parts = append(parts, "peers "+peers)
+	}
+	newN, closedN := m.churnNew, m.churnClosed
+	if m.zoom {
+		if sel := m.selectedListenerBinding(); sel != nil {
+			newN, closedN = m.churnForListener(*sel)
+		}
+	}
+	if !m.outboundOnly {
+		if c := churnText(newN, closedN); c != "" {
+			parts = append(parts, c)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (m *Model) hiddenOwnerHint() string {
+	n, denied := 0, false
+	for _, b := range m.activeRows() {
+		if b.Hidden {
+			n++
+			denied = denied || b.HiddenDenied
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	if denied {
+		return fmt.Sprintf("%d owner(s) hidden · run with sudo", n)
+	}
+	return fmt.Sprintf("%d owner(s) hidden", n)
+}
+
+func (m *Model) footerLine(w int, connections bool) string {
+	if m.confirm {
+		b := m.selectedListenerBinding()
+		if b == nil {
+			return m.style.paint(roleError, pad("Kill? [y/N]", w))
+		}
+		n := len(b.Processes)
+		what := "process"
+		if n != 1 {
+			what = fmt.Sprintf("%d processes", n)
+		}
+		pid := 0
+		if n > 0 {
+			pid = b.Processes[0].PID
+		}
+		suffix := ""
+		if b.Hint != "" {
+			suffix = "  (forwarder; workload keeps running)"
+		}
+		line := fmt.Sprintf("Kill %s on :%d (PID %d)? [y/N]%s", what, b.Socket.Local.Port, pid, suffix)
+		return m.style.paint(roleError, pad(line, w))
+	}
+	if m.filterMode {
+		line := fmt.Sprintf("Filter: %s_   (enter apply · esc clear)", m.filter)
+		return m.style.paint(roleAccent, pad(line, w))
+	}
+	line := "j/k move · r refresh · / filter · x kill · enter details · c connections · C all conns · O outbound · E summary · p pause · ? help · q quit"
+	switch {
+	case m.outboundOnly:
+		line = "j/k move · r refresh · / filter · enter details · O all · E summary · c listeners · p pause · ? help · q quit"
+	case m.allConns:
+		line = "j/k move · r refresh · / filter · enter details · O outbound · E summary · c listeners · p pause · ? help · q quit"
+	case m.zoom && connections:
+		appKey := "A app"
+		if m.appScope {
+			appKey = "A port"
+		}
+		line = "j/k move · tab listeners · z split · " + appKey + " · enter details · / filter · p pause · ? help · q quit"
+	case m.zoom:
+		appKey := "A app"
+		if m.appScope {
+			appKey = "A port"
+		}
+		line = "j/k move · tab connections · z split · " + appKey + " · x kill · enter details · / filter · p pause · ? help · q quit"
+	case connections:
+		line = "j/k move · r refresh · / filter · enter details · O outbound · E summary · c listeners · p pause · ? help · q quit"
+	}
+	if m.summaryBack != nil {
+		line = strings.Replace(line, "E summary", "E back", 1)
+	}
+	if w >= 100 {
+		line = strings.Replace(line, "? help", "D dns · ? help", 1)
+	}
+	return m.style.paint(roleMuted, pad(line, w))
+}
+
+// --- two-pane service inspector ---
+
+func paneWidths(w int) (left, right int) {
+	left = w * 45 / 100
+	if left < 42 {
+		left = 42
+	}
+	if left > 60 {
+		left = 60
+	}
+	return left, w - left - 1
+}
+
+func remoteWidth(right int) int {
+	w := right - 28 // marker + spaces + state(11) + pid(6) + seen(6)
+	if w > 24 {
+		w = 24
+	}
+	if w < 10 {
+		w = 10
+	}
+	return w
+}
+
+func (m *Model) renderTwoPane(w, h int) string {
+	leftW, rightW := paneWidths(w)
+	body := h - 10
+	if body < 1 {
+		body = 1
+	}
+
+	lines := make([]string, 0, h)
+	lines = append(lines, m.twoPaneTitle(w), m.separator(w))
+	lines = append(lines, m.paneLine(m.leftPaneHeader(leftW), m.rightPaneHeader(rightW)))
+
+	cmdLines := m.rightCommandLines(rightW)
+	for i := 0; i < 2; i++ {
+		right := strings.Repeat(" ", rightW)
+		if i < len(cmdLines) {
+			right = m.style.paint(roleMuted, pad(cmdLines[i], rightW))
+		}
+		lines = append(lines, m.paneLine(strings.Repeat(" ", leftW), right))
+	}
+	lines = append(lines, m.paneLine(strings.Repeat(" ", leftW), m.rightPeersLine(rightW)))
+
+	lines = append(lines, m.paneLine(m.leftColumns(leftW), m.rightColumns(rightW)))
+
+	for i := 0; i < body; i++ {
+		left := strings.Repeat(" ", leftW)
+		lidx := m.listenerOff + i
+		if lidx < len(m.filteredListeners) {
+			left = m.leftRow(lidx, m.filteredListeners[lidx], leftW)
+		} else if i == 0 && len(m.filteredListeners) == 0 {
+			msg := "  no listeners"
+			if m.lastRefresh.IsZero() && m.loading {
+				msg = "  loading..."
+			}
+			left = m.style.paint(roleMuted, pad(msg, leftW))
+		}
+
+		right := strings.Repeat(" ", rightW)
+		cidx := m.connOff + i
+		if cidx < len(m.filteredConnections) {
+			right = m.rightRow(cidx, m.filteredConnections[cidx], rightW)
+		} else if i == 0 && len(m.filteredConnections) == 0 {
+			msg := "  select a listener"
+			if m.selectedListenerBinding() != nil {
+				msg = "  no active connections"
+			}
+			right = m.style.paint(roleMuted, pad(msg, rightW))
+		}
+
+		lines = append(lines, m.paneLine(left, right))
+	}
+
+	lines = append(lines, m.separator(w), m.statusLine(w), m.footerTwoPane(w))
+	if len(lines) > h {
+		lines = lines[:h]
+	}
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) paneLine(left, right string) string {
+	return left + m.style.paint(roleMuted, "│") + right
+}
+
+func (m *Model) rightPeersLine(w int) string {
+	parts := make([]string, 0, 2)
+	if peers := peerSummary(m.filteredConnections, 3); peers != "" {
+		parts = append(parts, "peers "+peers)
+	}
+	if sel := m.selectedListenerBinding(); sel != nil && !m.appScope {
+		if c := churnText(m.churnForListener(*sel)); c != "" {
+			parts = append(parts, c)
+		}
+	}
+	if len(parts) == 0 {
+		return strings.Repeat(" ", w)
+	}
+	return m.style.paint(roleMuted, pad("  "+strings.Join(parts, " · "), w))
+}
+
+func (m *Model) twoPaneTitle(w int) string {
+	r := &row{}
+	r.add(roleAccent, "portdx")
+	r.add(roleDefault, "  ")
+	r.add(roleHeader, m.opt.Title)
+	if m.rdnsOn {
+		r.add(roleMuted, "  (dns)")
+	}
+	return r.finish(m.style, w)
+}
+
+func (m *Model) leftPaneHeader(w int) string {
+	r := &row{}
+	kind := roleMuted
+	if m.focus == paneListeners {
+		kind = roleAccent
+	}
+	r.add(kind, "LISTENERS")
+	r.add(roleMuted, fmt.Sprintf("  %d", len(m.filteredListeners)))
+	return r.finish(m.style, w)
+}
+
+func (m *Model) rightPaneHeader(w int) string {
+	r := &row{}
+	kind := roleMuted
+	if m.focus == paneConnections {
+		kind = roleAccent
+	}
+	sel := m.selectedListenerBinding()
+	if sel == nil {
+		r.add(kind, "CONNECTIONS")
+		return r.finish(m.style, w)
+	}
+
+	localN := len(m.localConnectionsForListener(*sel))
+	appN := len(m.appConnectionsForListener(*sel))
+	suffix := fmt.Sprintf("(%d)", localN)
+	if appN > localN {
+		suffix = fmt.Sprintf("(%d local · %d app)", localN, appN)
+	}
+
+	r.add(kind, fmt.Sprintf(":%d", sel.Socket.Local.Port))
+	r.add(roleDefault, "  ")
+	cmd := processSummary(*sel)
+	if cmd == "" {
+		cmd = "-"
+	}
+	budget := w - textWidth(fmt.Sprintf(":%d  ", sel.Socket.Local.Port)) - textWidth(suffix) - 3
+	if budget < 8 {
+		budget = 8
+	}
+	r.add(roleDefault, truncate(cmd, budget))
+	r.add(roleMuted, "  "+suffix)
+	return r.finish(m.style, w)
+}
+
+func (m *Model) rightCommandLines(w int) []string {
+	sel := m.selectedListenerBinding()
+	if sel == nil {
+		return nil
+	}
+	if len(sel.Processes) == 0 {
+		if sel.Hidden {
+			if sel.HiddenUser != "" {
+				owner := "  <owner hidden: " + sel.HiddenUser + "-owned socket>"
+				if sel.HiddenDenied {
+					return []string{owner, "  run as root (sudo) to resolve the PID"}
+				}
+				return []string{owner}
+			}
+			return []string{"  <owner hidden>"}
+		}
+		return nil
+	}
+
+	cmd := sel.Processes[0].Cmd
+	if cmd == "" {
+		return nil
+	}
+	if len(sel.Processes) > 1 {
+		cmd = fmt.Sprintf("%s (+%d more)", cmd, len(sel.Processes)-1)
+	}
+
+	inner := w - 2
+	if inner < 8 {
+		inner = 8
+	}
+	lines := wrapLine(cmd, inner)
+	if len(lines) > 2 {
+		lines = lines[:2]
+		lines[1] = runewidth.Truncate(lines[1], inner-3, "") + "..."
+	}
+	for i := range lines {
+		lines[i] = "  " + truncate(lines[i], inner)
+	}
+	return lines
+}
+
+func (m *Model) leftColumns(w int) string {
+	procW := w - 21
+	if m.appScope {
+		procW -= 6
+	}
+
+	r := &row{}
+	r.add(roleHeader, "  ")
+	addCol(r, roleHeader, "PORT", 6)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "PROTO", 5)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "PROCESS", procW)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "CONNS", 5)
+	if m.appScope {
+		r.add(roleDefault, " ")
+		addCol(r, roleHeader, "APP", 5)
+	}
+	return r.finish(m.style, w)
+}
+
+func (m *Model) rightColumns(w int) string {
+	r := &row{}
+	r.add(roleHeader, "  ")
+	if m.appScope {
+		lw, rw := appWidths(w)
+		addCol(r, roleHeader, "LOCAL", lw)
+		r.add(roleDefault, " ")
+		addCol(r, roleHeader, "REMOTE", rw)
+		r.add(roleDefault, " ")
+		addCol(r, roleHeader, "STATE", 11)
+		r.add(roleDefault, " ")
+		addCol(r, roleHeader, "SEEN", 6)
+		return r.finish(m.style, w)
+	}
+
+	rw := remoteWidth(w)
+	addCol(r, roleHeader, "REMOTE", rw)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "STATE", 11)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "PID", 6)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "SEEN", 6)
+	return r.finish(m.style, w)
+}
+
+func appWidths(w int) (localW, remoteW int) {
+	remaining := w - 22 // marker(2) + separators(3) + state(11) + seen(6)
+	if remaining < 20 {
+		remaining = 20
+	}
+	localW = remaining * 40 / 100
+	if localW < 10 {
+		localW = 10
+	}
+	remoteW = remaining - localW
+	if remoteW < 10 {
+		remoteW = 10
+		localW = remaining - remoteW
+		if localW < 0 {
+			localW = 0
+		}
+	}
+	return localW, remoteW
+}
+
+func (m *Model) leftRow(i int, b model.Binding, w int) string {
+	selected := i == m.listenerSel
+	marker := " "
+	if selected {
+		marker = ">"
+	}
+
+	cmd := processSummary(b)
+	if cmd == "" {
+		cmd = "-"
+	}
+	procW := w - 21
+	if m.appScope {
+		procW -= 6
+	}
+
+	r := &row{}
+	r.add(roleMuted, marker)
+	r.add(roleDefault, " ")
+	addCol(r, roleAccent, strconv.Itoa(int(b.Socket.Local.Port)), 6)
+	r.add(roleDefault, " ")
+	addCol(r, roleMuted, b.Socket.Proto.String(), 5)
+	r.add(roleDefault, " ")
+	addCol(r, roleDefault, cmd, procW)
+	r.add(roleDefault, " ")
+	addCol(r, roleConn, strconv.Itoa(b.Conns), 5)
+	if m.appScope {
+		r.add(roleDefault, " ")
+		addCol(r, roleAccent, strconv.Itoa(m.appCount(b)), 5)
+	}
+
+	if selected && m.focus == paneListeners {
+		plain := r.finish(theme{color: false}, w)
+		return m.style.paint(roleSelected, plain)
+	}
+	return r.finish(m.style, w)
+}
+
+func (m *Model) rightRow(i int, b model.Binding, w int) string {
+	selected := i == m.connSel
+	marker := " "
+	if selected {
+		marker = ">"
+	}
+
+	r := &row{}
+	r.add(roleMuted, marker)
+	r.add(roleDefault, " ")
+
+	if m.appScope {
+		lw, rw := appWidths(w)
+		addCol(r, roleDefault, b.Socket.Local.String(), lw)
+		r.add(roleDefault, " ")
+		remote := "-"
+		if b.Socket.Remote.Port != 0 {
+			remote = m.remoteDisplay(b.Socket.Remote, rw)
+		}
+		addCol(r, remoteRole(b), remote, rw)
+		r.add(roleDefault, " ")
+		addCol(r, stateRole(b.Socket.State), string(b.Socket.State), 11)
+		r.add(roleDefault, " ")
+		addCol(r, roleNote, m.seenText(b), 6)
+	} else {
+		rw := remoteWidth(w)
+		remote := "-"
+		if b.Socket.Remote.Port != 0 {
+			remote = m.remoteDisplay(b.Socket.Remote, rw)
+		}
+		addCol(r, roleDefault, remote, rw)
+		r.add(roleDefault, " ")
+		addCol(r, stateRole(b.Socket.State), string(b.Socket.State), 11)
+		r.add(roleDefault, " ")
+		addCol(r, roleDefault, pidText(b), 6)
+		r.add(roleDefault, " ")
+		addCol(r, roleNote, m.seenText(b), 6)
+	}
+
+	if selected && m.focus == paneConnections {
+		plain := r.finish(theme{color: false}, w)
+		return m.style.paint(roleSelected, plain)
+	}
+	return r.finish(m.style, w)
+}
+
+func (m *Model) remoteDisplay(addr model.Addr, width int) string {
+	if host := m.hostFor(addr); host != "" {
+		return hostPort(host, addr.Port, width)
+	}
+	return addr.String()
+}
+
+func hostPort(host string, port uint16, width int) string {
+	suffix := ":" + strconv.Itoa(int(port))
+	if width <= 0 {
+		return host + suffix
+	}
+	if budget := width - textWidth(suffix); budget > 0 {
+		return truncate(host, budget) + suffix
+	}
+	return truncate(suffix, width)
+}
+
+func remoteRole(b model.Binding) role {
+	switch classifyRemote(b.Socket.Remote) {
+	case remoteExternal:
+		return roleConn
+	case remoteLAN:
+		return roleNote
+	case remoteLoopback:
+		return roleMuted
+	default:
+		return roleDefault
+	}
+}
+
+func (m *Model) seenText(b model.Binding) string {
+	age, ok := m.seenFor(b)
+	if !ok {
+		return "-"
+	}
+	if age < 5*time.Second {
+		return "new"
+	}
+	return humanAge(age)
+}
+
+func (m *Model) footerTwoPane(w int) string {
+	if m.confirm {
+		return m.footerLine(w, false)
+	}
+	if m.filterMode {
+		return m.footerLine(w, false)
+	}
+	appKey := "A app"
+	if m.appScope {
+		appKey = "A port"
+	}
+	line := "j/k move · tab connections · x kill · " + appKey + " · enter details · / filter · z zoom · C all · O outbound · E summary · D dns · p pause · ? help · q quit"
+	if m.focus == paneConnections {
+		line = "j/k move · tab listeners · " + appKey + " · enter details · / filter · z zoom · C all · O outbound · E summary · D dns · p pause · ? help · q quit"
+	}
+	return m.style.paint(roleMuted, pad(line, w))
+}
+
+func (m *Model) renderSummary(w, h int) string {
+	rows := m.summaryDisplayRows()
+	lines := make([]string, 0, h)
+	lines = append(lines, m.summaryTitle(w), m.separator(w), m.summaryColumns(w))
+
+	body := h - 6
+	if body < 1 {
+		body = 1
+	}
+	end := m.summaryOff + body
+	if end > len(rows) {
+		end = len(rows)
+	}
+	for i := m.summaryOff; i < end; i++ {
+		lines = append(lines, m.summaryRow(i, rows[i], w))
+	}
+	if len(rows) == 0 {
+		msg := "  no external endpoints"
+		if m.loading && m.lastRefresh.IsZero() {
+			msg = "  loading..."
+		}
+		lines = append(lines, m.style.paint(roleMuted, pad(msg, w)))
+	}
+	for len(lines) < h-3 {
+		lines = append(lines, "")
+	}
+	lines = append(lines, m.separator(w), m.statusLine(w), m.summaryFooter(w))
+	if len(lines) > h {
+		lines = lines[:h]
+	}
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) summaryTitle(w int) string {
+	rows := m.summaryDisplayRows()
+	total := 0
+	for _, s := range rows {
+		total += s.Conns
+	}
+	r := &row{}
+	r.add(roleAccent, "portdx")
+	r.add(roleDefault, "  ")
+	r.add(roleHeader, m.opt.Title)
+	r.add(roleDefault, "  ")
+	r.add(roleAccent, "external endpoints")
+	if m.rdnsOn {
+		r.add(roleMuted, " (dns)")
+	}
+	m.addRight(r, fmt.Sprintf("%d endpoints · %d conns", len(rows), total), w)
+	return r.finish(m.style, w)
+}
+
+func (m *Model) summaryColumns(w int) string {
+	hostW := m.summaryHostWidth(w)
+	appW := w - 45
+	if hostW > 0 {
+		appW -= hostW + 1
+	}
+	if appW < 6 {
+		appW = 6
+	}
+	r := &row{}
+	r.add(roleHeader, "  ")
+	addCol(r, roleHeader, "REMOTE", 24)
+	if hostW > 0 {
+		r.add(roleDefault, " ")
+		addCol(r, roleHeader, "HOST", hostW)
+	}
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "SERVICE", 10)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "CONNS", 6)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "APPS", appW)
+	return r.finish(m.style, w)
+}
+
+func (m *Model) summaryHostWidth(w int) int {
+	if !m.rdnsOn {
+		return 0
+	}
+	switch {
+	case w >= 180:
+		return 40
+	case w >= 150:
+		return 30
+	case w >= 120:
+		return 24
+	default:
+		return 0
+	}
+}
+
+func (m *Model) summaryRow(i int, s endpointSummary, w int) string {
+	selected := i == m.summarySel
+	marker := " "
+	if selected {
+		marker = ">"
+	}
+	service := s.Service
+	if service == "" {
+		service = "-"
+	}
+	apps := strings.Join(s.Apps, ", ")
+	if apps == "" {
+		apps = "-"
+	}
+	appW := w - 45
+	hostW := m.summaryHostWidth(w)
+	if hostW > 0 {
+		appW -= hostW + 1
+	}
+	if appW < 6 {
+		appW = 6
+	}
+	host := "-"
+	if s.Host != "" {
+		host = s.Host
+	}
+
+	r := &row{}
+	r.add(roleMuted, marker)
+	r.add(roleDefault, " ")
+	addCol(r, roleConn, s.Remote.String(), 24)
+	if hostW > 0 {
+		r.add(roleDefault, " ")
+		addCol(r, roleMuted, host, hostW)
+	}
+	r.add(roleDefault, " ")
+	addCol(r, roleMuted, service, 10)
+	r.add(roleDefault, " ")
+	addCol(r, roleConn, strconv.Itoa(s.Conns), 6)
+	r.add(roleDefault, " ")
+	addCol(r, roleDefault, apps, appW)
+
+	if selected {
+		plain := r.finish(theme{color: false}, w)
+		return m.style.paint(roleSelected, plain)
+	}
+	return r.finish(m.style, w)
+}
+
+func (m *Model) summaryFooter(w int) string {
+	if m.filterMode {
+		line := fmt.Sprintf("Filter: %s_   (enter apply · esc clear)", m.filter)
+		return m.style.paint(roleAccent, pad(line, w))
+	}
+	line := "j/k move · enter show connections · / filter · E back · D dns · p pause · ? help · q quit"
+	return m.style.paint(roleMuted, pad(line, w))
+}
+
+func (m *Model) renderHelp(w, h int) string {
+	lines := []string{
+		"portdx help",
+		strings.Repeat("─", w),
+		"",
+		"  j / down      move down",
+		"  k / up        move up",
+		"  tab           switch panes (wide terminals)",
+		"  g / G         top / bottom",
+		"  /             filter the active pane",
+		"  r             refresh now",
+		"  enter         toggle details",
+		"  x             kill the selected listener",
+		"  c             toggle the connections pane",
+		"  A             toggle app/port scope (app by default)",
+		"  O             outbound-only view (client-side sockets)",
+		"  D             reverse-DNS names for remote peers",
+		"  E             external endpoint summary",
+		"  E / esc       back to summary after a drill-down",
+		"  z             zoom the focused pane / split",
+		"  C             all connections (toggle)",
+		"  p             pause or resume live refresh",
+		"  q / ctrl-c    quit",
+		"",
+		"  Notes: dual-stack, reuseport, shared socket, forwarded.",
+		"  Connections are read-only; kill from the listeners pane.",
+		"  Churn is +new/-closed since the last refresh; peers group by remote IP.",
+		"  App scope orders external (cyan), LAN (yellow), loopback (dim) peers.",
+		"  D reverse DNS is opt-in, cached per IP, and shown as informational.",
+		"",
+		"  ? or esc to close",
+	}
+	lines = fitLines(lines, w, h)
+	lines[0] = m.style.paint(roleHeader, lines[0])
+	if len(lines) > 1 {
+		lines[1] = m.style.paint(roleMuted, lines[1])
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) renderDetails(w, h int) string {
+	b := m.selectedBinding()
+	if b == nil {
+		return strings.Join(fitLines([]string{"no row selected", "", "enter or esc to go back"}, w, h), "\n")
+	}
+
+	var buf bytes.Buffer
+	detail := *b
+	if host := m.hostFor(detail.Socket.Remote); host != "" {
+		detail.RemoteHost = host
+	}
+	output.Print(&buf, []model.Binding{detail}, output.Options{Long: true})
+
+	lines := []string{"Details", strings.Repeat("─", w), ""}
+	for _, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
+		lines = append(lines, wrapLine(line, w)...)
+	}
+	lines = append(lines, "", "enter or esc to go back")
+	lines = fitLines(lines, w, h)
+	lines[0] = m.style.paint(roleHeader, lines[0])
+	if len(lines) > 1 {
+		lines[1] = m.style.paint(roleMuted, lines[1])
+	}
+	return strings.Join(lines, "\n")
+}
+
+func wrapLine(s string, w int) []string {
+	if w <= 0 {
+		return nil
+	}
+	if textWidth(s) <= w {
+		return []string{s}
+	}
+	var out []string
+	var b strings.Builder
+	width := 0
+	for _, r := range s {
+		rw := runewidth.RuneWidth(r)
+		if width+rw > w && b.Len() > 0 {
+			out = append(out, b.String())
+			b.Reset()
+			width = 0
+		}
+		b.WriteRune(r)
+		width += rw
+	}
+	if b.Len() > 0 {
+		out = append(out, b.String())
+	}
+	return out
+}
+
+func fitLines(lines []string, w, h int) []string {
+	if len(lines) > h {
+		lines = lines[:h]
+	}
+	out := make([]string, 0, h)
+	for _, line := range lines {
+		out = append(out, truncate(line, w))
+	}
+	for len(out) < h {
+		out = append(out, "")
+	}
+	return out
+}
+
+func stateRole(s model.State) role {
+	switch s {
+	case model.Listen:
+		return roleListen
+	case model.Established:
+		return roleConn
+	case model.TimeWait:
+		return roleNote
+	default:
+		return roleDefault
+	}
+}
+
+func isErrorStatus(s string) bool {
+	l := strings.ToLower(s)
+	return strings.Contains(l, "error") || strings.Contains(l, "fail") || strings.Contains(l, "refus")
+}
+
+func noteText(b model.Binding) string {
+	var notes []string
+	if b.Hint != "" {
+		notes = append(notes, b.Hint)
+	}
+	if b.DualStack {
+		notes = append(notes, "dual-stack")
+	}
+	if b.ReusePort {
+		notes = append(notes, fmt.Sprintf("reuseport x%d", max(1, b.GroupSize)))
+	}
+	if b.Shared {
+		notes = append(notes, "shared socket (fork)")
+	}
+	if b.Hidden {
+		switch {
+		case b.HiddenDenied && b.HiddenUser != "":
+			notes = append(notes, "owner hidden ("+b.HiddenUser+"); run as root")
+		case b.HiddenUser != "":
+			notes = append(notes, "owner hidden ("+b.HiddenUser+")")
+		default:
+			notes = append(notes, "owner hidden")
+		}
+	}
+	if b.CloseWait > 0 {
+		notes = append(notes, fmt.Sprintf("close_wait %d", b.CloseWait))
+	}
+	if b.TimeWait > 0 {
+		notes = append(notes, fmt.Sprintf("time_wait %d", b.TimeWait))
+	}
+	return strings.Join(notes, ", ")
+}
+
+func processSummary(b model.Binding) string {
+	if len(b.Processes) == 0 {
+		return ""
+	}
+	p := b.Processes[0]
+	if len(b.Processes) > 1 {
+		return fmt.Sprintf("%s (%d)", p.DisplayName(), len(b.Processes))
+	}
+	return p.DisplayName()
+}
+
+func processSearch(b model.Binding) string {
+	parts := make([]string, 0, len(b.Processes))
+	for _, p := range b.Processes {
+		parts = append(parts, p.Cmd)
+	}
+	return strings.Join(parts, " ")
+}
+
+func humanAge(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh%dm", int(d.Hours()), int(d.Minutes())%60)
+	default:
+		return fmt.Sprintf("%dd%dh", int(d.Hours())/24, int(d.Hours())%24)
+	}
+}
+
+func textWidth(s string) int {
+	return runewidth.StringWidth(s)
+}
+
+func truncate(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
+	if textWidth(s) <= w {
+		return s
+	}
+	return runewidth.Truncate(s, w, "...")
+}
+
+func pad(s string, w int) string {
+	s = truncate(s, w)
+	if n := w - textWidth(s); n > 0 {
+		return s + strings.Repeat(" ", n)
+	}
+	return s
+}

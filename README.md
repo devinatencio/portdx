@@ -1,0 +1,414 @@
+# portdx
+
+Find and free TCP/UDP ports — across Linux and macOS — without the
+`lsof | grep | awk | kill` dance.
+
+```console
+$ portdx 3000
+PORT  PROTO  ADDRESS       STATE   PID    USER  PROCESS                AGE
+3000  tcp    0.0.0.0:3000  LISTEN  48213  dev   node .../vite --port  2h14m
+
+$ portdx 3000 --kill --timeout 5
+Found 1 listener(s) on :3000
+  PID 48213  dev  node .../vite --port 3000
+Send SIGTERM? [y/N] y
+Port released.
+
+$ portdx 3000 --json | jq -r '.bindings[0].pid'
+48213
+```
+
+## Status
+
+- **Linux:** native backend. Enumerates sockets with netlink `SOCK_DIAG`
+  (the same mechanism `ss` uses), falling back to `/proc/net/...` if netlink is
+  unavailable. Owners are resolved by walking `/proc/*/fd`. Pure Go, no
+  shelling out.
+- **macOS:** `lsof` backend for now. It produces the same normalized model so
+  it can be replaced by a sysctl/libproc implementation later.
+- **Kill, wait, and bind checks** work on both.
+
+## Build
+
+```sh
+go build -o portdx ./cmd/portdx
+go test ./...
+```
+
+Requires Go 1.26+ (Bubble Tea v2).
+
+The core backends and CLI have no third-party dependencies. The interactive TUI
+uses Bubble Tea v2 for input decoding, alternate screen, and terminal restore;
+layout and rendering are local (no Lip Gloss or Bubbles).
+
+## Homebrew
+
+```sh
+brew install devinatencio/tap/portdx
+```
+
+The tap builds from source with Go and installs the man page. Maintainers can
+create the release source asset with:
+
+```sh
+./scripts/package-homebrew-source.sh
+```
+
+## Linux packages
+
+Build static `.deb`, `.rpm`, and `.tar.gz` artifacts for amd64 and arm64:
+
+```sh
+./scripts/package-linux.sh
+```
+
+Outputs in `dist/`:
+
+- `portdx_0.9.10_amd64.deb`, `portdx_0.9.10_arm64.deb`
+- `portdx-0.9.10-1.x86_64.rpm`, `portdx-0.9.10-1.aarch64.rpm`
+- `portdx_0.9.10_linux_amd64.tar.gz`, `portdx_0.9.10_linux_arm64.tar.gz`
+- `portdx.1.gz` (man page, also installed by the packages)
+- `checksums.txt`
+
+Install the RPM on AlmaLinux/RHEL/Fedora:
+
+```sh
+sudo dnf install ./portdx-0.9.10-1.x86_64.rpm
+portdx --version
+man portdx
+```
+
+Local RPMs are unsigned; if `dnf` enforces GPG checks, use
+`sudo dnf install --nogpgcheck ./portdx-0.9.10-1.x86_64.rpm`.
+
+Install the Debian package:
+
+```sh
+sudo apt install ./portdx_0.9.10_amd64.deb
+portdx --version
+man portdx
+```
+
+Or use the tarball (works on any Linux distro):
+
+```sh
+tar xzf portdx_0.9.10_linux_amd64.tar.gz
+sudo install -m 0755 portdx_0.9.10_linux_amd64/portdx /usr/local/bin/portdx
+sudo install -Dm644 portdx_0.9.10_linux_amd64/portdx.1 /usr/local/share/man/man1/portdx.1
+man portdx
+```
+
+The packages install `/usr/bin/portdx`, `/usr/share/man/man1/portdx.1.gz`,
+the README under `/usr/share/doc/portdx/`, and the MIT license. RPMs are built
+with `nfpm`; Debian packages require `dpkg-deb`. Override `VERSION`, `RELEASE`,
+`MAINTAINER`, `HOMEPAGE`, or `ARCHES` in the environment to change the build.
+
+## Usage
+
+```
+portdx [PORT...] [flags]
+portdx                 # all listening sockets
+portdx --all [flags]
+```
+
+With no ports, `portdx` and read-only modes such as `portdx --connections` and
+`portdx --report` default to all ports. Action flags (`--kill`, `--dry-run`,
+`--wait-free`, `--wait-open`, `--check`) still require an explicit port.
+
+Ports accept `3000`, `:3000`, ranges (`8080-8090`), and lists
+(`3000,8080,5432`).
+
+| Flag | Meaning |
+|---|---|
+| `-a, --all` | all listening sockets (default with no ports) |
+| `-u, --udp` | include UDP |
+| `-l, --long` | detailed output (command, cwd, start time, parent) |
+| `-c, --connections` | show remote peers for established/close_wait/time_wait sockets |
+| `--report` | grouped human report: listeners, connections, and external peers |
+| `--watch` | refresh the report continuously (implies `--report`) |
+| `--rdns` | reverse-DNS lookup for remote peers (cached, opt-in) |
+| `--json` | machine-readable output, schema version 1 |
+| `--porcelain` | owner PIDs only, one per line |
+| `--quiet` | no output; exit code only |
+| `-k, --kill` | terminate the listener(s) |
+| `--force` | skip confirmation and system-process refusal |
+| `--dry-run` | show what would be killed, send nothing |
+| `--tree` | signal the whole process group |
+| `--signal=NAME` | first signal (default `TERM`) |
+| `--timeout=5s` | grace before `SIGKILL`, or wait timeout |
+| `--wait-free` | block until the port has no listener |
+| `--wait-open` | block until a listener appears |
+| `--check` | attempt to bind the port |
+| `--tui` | interactive full-screen view (Linux/macOS) |
+| `--refresh=1s` | TUI/watch refresh interval (0 disables TUI; `--watch` requires >0) |
+| `--color=WHEN` | `auto` (TTY only), `always`, or `never` |
+| `--no-color` | disable color (same as `--color=never`) |
+| `--backend=NAME` | `netlink` or `proc` (Linux), `lsof` (macOS) |
+| `--debug` | backend diagnostics |
+
+The table is colorized only when stdout is a terminal. `--color=always` forces
+color for screenshots or CI logs, and `--color=never` (or `--no-color`) turns
+it off. `NO_COLOR` and `TERM=dumb` are respected. JSON, porcelain, and quiet
+output never contain escape sequences. Color is semantic: green `LISTEN`, cyan
+`ESTABLISHED`/external peers, yellow attention (`CLOSE_WAIT`, hidden owners,
+forwarders), dim draining/loopback/secondary fields, and red `CLOSE`/errors.
+
+With `--connections`, listener rows are listed first, then non-listening
+sockets grouped by local port, state, and remote peer. That keeps the CLI view
+oriented the same way as the TUI: what is listening first, what it is talking
+to second.
+
+`--report` is the grouped human view: a `LISTENERS` section with connection
+counts and remote-scope breakdowns, a `CONNECTIONS` section, and an
+`EXTERNAL PEERS` summary with service names and apps. It implies connection
+data even without `-c`, obeys `--color`/`--no-color`, and cannot be combined
+with `--json`, `--porcelain`, `--long`, or action flags. The default table and
+machine-readable formats are unchanged.
+
+```console
+$ portdx --all --report
+portdx  all ports  report
+6 listeners · 34 connections · 4 external peers
+
+LISTENERS  (6)
+  ●  :22      tcp    sshd                  root       0 conns
+  ●  :443     tcp    haproxy               root      27 conns   external 18 · LAN 6 · loopback 3
+  ●  :3000    tcp    node                  dev        4 conns   loopback 4
+
+CONNECTIONS  (34)
+  ●  :22      tcp    ESTABLISHED   172.56.87.170:35002   sshd
+
+EXTERNAL PEERS  (4)
+  ↗  104.154.127.247:443   https   4 conns   Spotify, Studio by Spotify Labs
+```
+
+Use `--watch` for a refreshing report. It implies `--report`, requires a
+terminal, and uses `--refresh` for the interval. Press `Ctrl+C` to stop.
+Reverse-DNS results are cached across refreshes.
+
+### Scripting
+
+```sh
+# exit code only
+portdx 3000 --quiet && echo "in use" || echo "free"
+
+# first owner PID
+portdx 3000 --porcelain | head -1
+
+# wait for a server to come up
+portdx 3000 --wait-open --timeout 60 && curl -sf localhost:3000/health
+
+# reclaim a dev port
+portdx 3000 --kill --force --timeout 3 || true
+```
+
+Exit codes: `0` found/success, `1` not found/still busy, `2` usage error,
+`3` permission denied, `4` refused to kill.
+
+## Interactive TUI
+
+`portdx --tui` opens a full-screen view on Linux and macOS. It refreshes every
+second; use `--refresh 2s` to change that or `--refresh 0` to refresh manually.
+
+```text
+portdx  all ports                      12 listener(s)  updated 0s
+  PORT   PROTO ADDRESS                STATE      PID     PROCESS
+> 2432   tcp   127.0.0.1:2432         LISTEN     22913   /Users/dev/...
+  5000   tcp   [::]:5000              LISTEN     927     /System/...
+  7000   tcp   [::]:7000              LISTEN     927     /System/...
+...
+j/k move  r refresh  / filter  x kill  enter details  ? help  q quit
+```
+
+| Key | Action |
+|---|---|
+| `j`/`k`, arrows | move selection |
+| `tab` | switch panes (wide terminals) |
+| `g`/`G` | jump to top/bottom |
+| `/` | filter the active pane by port, command, user, address, peer, or note |
+| `Enter` | toggle full details for the selected row |
+| `x`, then `y` | kill the selected listener (confirms first) |
+| `r` | refresh now |
+| `c` | toggle the connections pane |
+| `A` | toggle app/port scope (app is the default for connections) |
+| `O` | outbound-only view (client-side sockets) |
+| `D` | toggle reverse-DNS names for remote peers |
+| `E` | external endpoint summary (unique IP:port + service) |
+| `z` | zoom the focused pane to full width / split again |
+| `C` | all connections across every listener (toggle) |
+| `p` | pause or resume live refresh |
+| `?` | help |
+| `q` / ctrl-c | quit |
+
+The table is responsive: user, age, and notes columns appear as the terminal
+widens. Only listening sockets can be killed from the TUI, and a forwarder is
+labeled as such in the confirmation. The TUI uses Bubble Tea v2 for input and
+terminal lifecycle, with a small local renderer and theme (no Lip Gloss or
+Bubbles).
+
+The **connections view** (`c`, or start with `--connections`) shows one row per
+non-listening socket with `LOCAL` and `REMOTE` columns, including
+`ESTABLISHED`, `CLOSE_WAIT`, and `TIME_WAIT`. Listener rows show a `CONNS` count
+and `close_wait`/`time_wait` notes. Press `p` to freeze live refresh while you
+read; `r` still refreshes once while paused.
+
+On terminals **100+ columns wide**, `--connections` / `c` opens the two-pane
+inspector: listeners with their `CONNS` count on the left, and the selected
+app's sockets on the right. It starts in **app scope**, so helper and outbound
+connections are included by default; the right header shows both counts, e.g.
+`(3 local · 25 app)`. `A` switches to **port scope** (only connections to the
+selected listener). `tab` switches panes, `z` zooms the focused pane to full
+width, and `C` toggles the **all connections** view across every listener.
+Narrower terminals fall back to the single-pane listeners/connections views;
+`C` and `z` still work where they make sense. Wide terminals expand `LOCAL` and
+`REMOTE` to fit full IPv6 `addr:port` values; the address columns truncate
+evenly only when the terminal cannot fit both.
+
+`C` already includes **every non-listening socket from every process**, helper
+processes included, and groups rows by app (external → LAN → loopback inside
+each app). `A` is only needed in the two-pane inspector; `C` is already
+app-wide.
+
+The inspector starts app-scoped because internet traffic usually leaves from
+ephemeral local ports owned by the app's helper processes, so it is not a
+connection *to* the listener. Press `A` for the strict “who is connected to
+this port” view.
+
+In app scope the left pane adds an `APP` column next to `CONNS`: `CONNS` is
+connections to that port, `APP` is the app-wide total including helper
+processes. Connections are ordered external → LAN → loopback, with external
+peers cyan, LAN peers yellow, and loopback peers dim.
+
+Press `O` for the **outbound-only view**: client-side sockets with a remote peer
+whose local port has no listener. Accepted/inbound sockets and draining
+`TIME_WAIT`/`CLOSE` sockets are excluded. Rows are ordered
+external → LAN → loopback globally, with apps grouped inside each scope, so
+Spotify/Studio internet peers are at the top. This is the fastest answer to
+“what is this machine talking to?” `O` again returns to all connections; `c`
+goes back to listeners.
+
+Press `E` for the **external endpoint summary**: unique `IP:port` rows with a
+service name (`443 https`, `53 domain`), connection count, and the apps using
+them. It is sorted by connection count, filtered with `/`, and `Enter` drills
+into the outbound connections for that endpoint. `E` or `Esc` returns to the
+summary at the same filter, selected endpoint, and scroll position.
+
+Reverse DNS is opt-in: `--rdns` at startup, or press `D` in the TUI. It runs in
+the background with a short timeout, so it never blocks refresh. Results are
+cached per IP for the TUI session, including negative results, so a peer is
+looked up once. `LOCAL`/`REMOTE` stay primary: when a PTR exists the remote
+column shows `hostname:port`, while `Enter` details show both the name and the
+address. PTR records are controlled by the remote network and are shown as
+informational, never as trusted identity. Loopback peers are not queried.
+`--rdns` adds a `HOST` column to the CLI table and `remote_host` to JSON.
+
+Tables show a short `PROCESS` name (`Studio by Spotify Labs`, `rapportd`) instead
+of a full path. In the two-pane inspector, the selected service's complete
+command line is shown on the line under its short name (wrapped to two lines).
+The full, fully wrapped command is also available via `--long`, the TUI details
+panel (`Enter`), and JSON (`cmd`, with the short form in `name`).
+
+The inspector also shows a `peers` summary (connections grouped by remote IP)
+and churn as `+new/-closed` since the last refresh. Churn is per selected
+listener in the inspector and global in the all-connections view; peers follow
+the current filter.
+
+## How it works
+
+```
+cmd/portdx         CLI: parse, dispatch, TUI entry, kill/wait/check
+internal/model     platform-neutral Socket/Process/Binding
+internal/resolve   OS dispatcher
+internal/linux     netlink + /proc socket tables, fd scan, process metadata
+internal/darwin    lsof parser, ps metadata
+internal/group     dual-stack, SO_REUSEPORT, shared-socket grouping
+internal/hint      docker-proxy/container forwarder hints
+internal/rdns      timeout-bounded PTR lookups with a per-session cache
+internal/terminate shared kill pipeline (CLI + TUI)
+internal/tui       Bubble Tea v2 model + local renderer
+internal/output    table, long, JSON, porcelain
+```
+
+The Linux path is the interesting one:
+
+1. Enumerate sockets with netlink `SOCK_DIAG` (`SOCK_DIAG_BY_FAMILY` →
+   `inet_diag_msg`). This is one kernel dump per family/protocol and is what
+   `ss` uses. `--backend=proc` (or an automatic fallback) instead parses
+   `/proc/net/{tcp,tcp6,udp,udp6}`, where addresses are little-endian hex and
+   the inode field is the join key.
+2. Walk `/proc/<pid>/fd/*` and resolve `socket:[<inode>]` symlinks to find the
+   owning PIDs. The kernel has no direct socket→PID map; this is what `ss` and
+   `lsof` do too.
+3. Read `/proc/<pid>/{cmdline,status,stat}` for command, user, and start time.
+   `/proc` times are in `USER_HZ`, fixed at 100.
+
+TIME_WAIT sockets have inode `0` and therefore no owner. That is why a port can
+be "in use" while nothing is listening.
+
+### Hidden owners on Linux
+
+The socket→PID join reads `/proc/<pid>/fd`. Non-root users cannot read other
+users' fd tables, so root-owned listeners such as `sshd` on `:22` or `nginx` on
+`:80` appear as `<hidden>` even though the socket is visible. portdx still
+reports the socket's owning user (for example `root`) and adds a `run as root`
+note. Run with `sudo` to resolve the PID, or use `--json` and check
+`hidden_user` / `hidden_denied`. This is a kernel permission boundary, not a
+backend failure.
+
+## Reading the output
+
+The `NOTES` column collapses patterns that raw socket tables expose as noise:
+
+| Note | Meaning |
+|---|---|
+| `reuseport xN` | N sockets share one endpoint via `SO_REUSEPORT` (often prefork workers). `--kill` signals every owner. |
+| `dual-stack` | An IPv4 `0.0.0.0` and an IPv6 `::` wildcard listener on the same port were collapsed into one row (shown as `[::]`). |
+| `shared socket (fork)` | One socket inode is held by several PIDs (fork/prefork). Killing one PID will not free the port; `--tree` or killing all owners will. |
+| `forwarded by ...` | The owner is a host-side forwarder (`docker-proxy`, `rootlessport`, `rootlesskit`, `kubectl port-forward`, Docker Desktop, SSH). The real listener runs inside a container, VM, cluster, or remote host; killing the forwarder does not stop the workload. |
+| `close_wait N` / `time_wait N` | Listener connection counts. CLOSE_WAIT usually means the application is not closing accepted sockets; TIME_WAIT is normal draining. |
+| `owner hidden (user)` | The socket is visible but `/proc` would not reveal its PID; usually another user's process. The user is the socket UID owner. Run as root to resolve it. |
+
+Non-listen sockets are never grouped: two established connections on the same
+local port are distinct connections, not a reusable listener. The same fields
+are exposed in JSON as `reuse_port`, `dual_stack`, `group_size`, and `notes`,
+plus `active_connections`, `close_wait`, and `time_wait` on listeners, and
+`remote_host` when `--rdns` resolved a PTR. The process is exported as both
+`name` (short) and `cmd` (full).
+
+On macOS the `lsof` backend has no socket inode, so it cannot distinguish two
+fds for one socket from two `SO_REUSEPORT` sockets in the same process. Grouping
+still works across processes (the common prefork case). Linux uses netlink
+inodes and reports both cases precisely.
+
+Forwarder hints come from the owner's command line. For example, a Docker
+userland proxy is rendered as `forwarded by docker-proxy to 172.17.0.2:80`
+(with the container target parsed from `-container-ip`/`-container-port`).
+`--kill` lists the hint and warns that stopping the proxy will not stop the
+workload inside the container.
+
+## Roadmap
+
+- [x] Normalized model, CLI, table/JSON/porcelain output
+- [x] Linux netlink `SOCK_DIAG` backend + `/proc` fallback
+- [x] Linux `/proc` backend (parser + fd scan)
+- [x] macOS `lsof` backend
+- [x] Kill with grace period, PID-reuse guard, process groups
+- [x] `--wait-free`, `--wait-open`, `--check`
+- [x] SO_REUSEPORT grouping and shared-socket warnings
+- [x] Dual-stack wildcard collapse
+- [x] Docker/proxy and container forwarder hints
+- [ ] Native macOS sysctl/libproc backend
+- [ ] Windows `iphlpapi` backend
+- [x] Interactive TUI (Linux/macOS)
+- [x] Two-pane service inspector (live connections per listener)
+- [x] App scope for outbound/internet peers
+- [x] Outbound-only view
+- [x] External endpoint summary (IP:port + service)
+- [x] Connection churn/aggregation (new/closed rates, top remote peers)
+- [x] Optional reverse DNS with per-session caching
+- [x] Linux `.deb` / `.rpm` packaging
+- [ ] Cross-platform release packaging (GoReleaser, Homebrew, Scoop)
+
+## License
+
+MIT. See `LICENSE`.
