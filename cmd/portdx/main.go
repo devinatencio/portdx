@@ -24,7 +24,7 @@ import (
 	"portdx/internal/tui"
 )
 
-var version = "0.9.11"
+var version = "0.9.12"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
