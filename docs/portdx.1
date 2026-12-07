@@ -189,6 +189,29 @@ Common notes include
 and
 .BR "owner hidden" .
 .PP
+In the TUI, after two refresh samples the header shows machine-wide transfer
+rates such as
+.BR "host ↓ 1.3 Mb/s ↑ 128 Kb/s" .
+Download is shown in cyan and upload in magenta. After three samples, each
+direction gets a ten-sample sparkline scaled to the current window.
+Loopback is excluded. On hosts with bridges, VPNs, or containers, the total can
+include overlapping interfaces; it is not a per-connection rate.
+.PP
+On macOS, press
+.B B
+in the TUI for a per-process bandwidth page. It samples
+.B nettop
+cumulative byte counters and shows current rates and totals. The list defaults
+to stable lifetime-total order; press
+.B s
+to cycle total, live, name, and age sorting, and
+.B a
+to toggle traffic-only versus all processes. An
+.B AGE
+column shows process age when known. This is per process, not per connection; a
+cyan bullet marks live traffic, a dim circle marks historical-only traffic,
+helpers appear separately, and idle processes are hidden by default.
+.PP
 The
 .B \-\-report
 sections are:

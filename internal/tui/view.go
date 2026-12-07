@@ -13,6 +13,7 @@ import (
 	"github.com/mattn/go-runewidth"
 
 	"portdx/internal/model"
+	"portdx/internal/nettop"
 	"portdx/internal/output"
 )
 
@@ -25,6 +26,8 @@ const (
 	roleAccent
 	roleListen
 	roleConn
+	roleRx
+	roleTx
 	roleNote
 	roleError
 	roleSelected
@@ -38,6 +41,7 @@ const (
 	ansiRed     = "\x1b[31m"
 	ansiGreen   = "\x1b[32m"
 	ansiYellow  = "\x1b[33m"
+	ansiMagenta = "\x1b[35m"
 	ansiCyan    = "\x1b[36m"
 )
 
@@ -60,6 +64,10 @@ func (t theme) paint(r role, s string) string {
 		return ansiGreen + s + ansiReset
 	case roleConn:
 		return ansiCyan + s + ansiReset
+	case roleRx:
+		return ansiBold + ansiCyan + s + ansiReset
+	case roleTx:
+		return ansiBold + ansiMagenta + s + ansiReset
 	case roleNote:
 		return ansiYellow + s + ansiReset
 	case roleError:
@@ -141,6 +149,9 @@ func (m *Model) render() string {
 	}
 	if m.help {
 		return m.renderHelp(w, h)
+	}
+	if m.bandwidth {
+		return m.renderBandwidth(w, h)
 	}
 	if m.summary {
 		return m.renderSummary(w, h)
@@ -229,7 +240,18 @@ func (m *Model) headerLine(w int, connections bool) string {
 		r.add(roleMuted, " (dns)")
 	}
 
-	m.addRight(r, fmt.Sprintf("%d %s", len(m.activeRows()), noun), w)
+	count := fmt.Sprintf("%d %s", len(m.activeRows()), noun)
+	if m.netReady && w >= 110 {
+		prefix := []rowPart{{text: count, role: roleMuted}, {text: " · ", role: roleMuted}}
+		for _, withSpark := range []bool{true, false} {
+			parts := append([]rowPart{}, prefix...)
+			parts = append(parts, m.netRateParts(withSpark)...)
+			if m.addRightParts(r, parts, w) {
+				return r.finish(m.style, w)
+			}
+		}
+	}
+	m.addRight(r, count, w)
 	return r.finish(m.style, w)
 }
 
@@ -248,6 +270,85 @@ func (m *Model) addRight(r *row, right string, width int) {
 	}
 	r.add(roleDefault, strings.Repeat(" ", gap))
 	r.add(roleMuted, right)
+}
+
+type rowPart struct {
+	text string
+	role role
+}
+
+func (m *Model) addRightParts(r *row, parts []rowPart, width int) bool {
+	total := 0
+	for _, part := range parts {
+		total += textWidth(part.text)
+	}
+	available := width - r.width()
+	if total+1 > available {
+		return false
+	}
+	gap := available - total
+	if gap < 1 {
+		gap = 1
+	}
+	r.add(roleDefault, strings.Repeat(" ", gap))
+	for _, part := range parts {
+		r.add(part.role, part.text)
+	}
+	return true
+}
+
+func (m *Model) netRateParts(withSpark bool) []rowPart {
+	parts := []rowPart{
+		{text: "host ", role: roleMuted},
+		{text: "↓ ", role: roleRx},
+		{text: formatBitRate(m.netRX), role: roleRx},
+	}
+	if withSpark && len(m.netRXHist) >= 3 {
+		parts = append(parts, rowPart{text: " " + sparkline(m.netRXHist, netHistorySamples), role: roleRx})
+	}
+	parts = append(parts,
+		rowPart{text: "  ↑ ", role: roleTx},
+		rowPart{text: formatBitRate(m.netTX), role: roleTx},
+	)
+	if withSpark && len(m.netTXHist) >= 3 {
+		parts = append(parts, rowPart{text: " " + sparkline(m.netTXHist, netHistorySamples), role: roleTx})
+	}
+	return parts
+}
+
+func sparkline(values []float64, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	if len(values) > width {
+		values = values[len(values)-width:]
+	}
+	max := 0.0
+	for _, value := range values {
+		if value > max {
+			max = value
+		}
+	}
+	if max <= 0 {
+		return strings.Repeat(" ", width)
+	}
+	scale := max * 1.05
+	levels := []rune("▁▂▃▄▅▆▇█")
+	var b strings.Builder
+	for i := len(values); i < width; i++ {
+		b.WriteByte(' ')
+	}
+	for _, value := range values {
+		level := int(value/scale*float64(len(levels)-1) + 0.5)
+		if level < 0 {
+			level = 0
+		}
+		if level >= len(levels) {
+			level = len(levels) - 1
+		}
+		b.WriteRune(levels[level])
+	}
+	return b.String()
 }
 
 func (m *Model) separator(w int) string {
@@ -525,6 +626,15 @@ func (m *Model) statusLine(w int) string {
 		kind = roleError
 	}
 	r.add(kind, "  "+left)
+	if m.netReady && w < 110 {
+		parts := m.netRateParts(false)
+		if right != "" {
+			parts = append(parts, rowPart{text: " · ", role: roleMuted}, rowPart{text: right, role: roleMuted})
+		}
+		if m.addRightParts(r, parts, w) {
+			return r.finish(m.style, w)
+		}
+	}
 	m.addRight(r, right, w)
 	return r.finish(m.style, w)
 }
@@ -617,6 +727,9 @@ func (m *Model) footerLine(w int, connections bool) string {
 	}
 	if w >= 100 {
 		line = strings.Replace(line, "? help", "D dns · ? help", 1)
+	}
+	if nettop.Supported() && w >= 120 {
+		line = strings.Replace(line, "? help", "B bandwidth · ? help", 1)
 	}
 	return m.style.paint(roleMuted, pad(line, w))
 }
@@ -733,6 +846,13 @@ func (m *Model) twoPaneTitle(w int) string {
 	r.add(roleHeader, m.opt.Title)
 	if m.rdnsOn {
 		r.add(roleMuted, "  (dns)")
+	}
+	if m.netReady {
+		for _, withSpark := range []bool{true, false} {
+			if m.addRightParts(r, m.netRateParts(withSpark), w) {
+				break
+			}
+		}
 	}
 	return r.finish(m.style, w)
 }
@@ -1033,6 +1153,138 @@ func (m *Model) footerTwoPane(w int) string {
 	if m.focus == paneConnections {
 		line = "j/k move · tab listeners · " + appKey + " · enter details · / filter · z zoom · C all · O outbound · E summary · D dns · p pause · ? help · q quit"
 	}
+	if nettop.Supported() && w >= 120 {
+		line = strings.Replace(line, "? help", "B bandwidth · ? help", 1)
+	}
+	return m.style.paint(roleMuted, pad(line, w))
+}
+
+func (m *Model) renderBandwidth(w, h int) string {
+	lines := make([]string, 0, h)
+	lines = append(lines, m.bandwidthTitle(w), m.separator(w), m.bandwidthColumns(w))
+
+	body := m.bandwidthBodyRows()
+	end := m.bandwidthOff + body
+	if end > len(m.bandwidthRows) {
+		end = len(m.bandwidthRows)
+	}
+	for i := m.bandwidthOff; i < end; i++ {
+		lines = append(lines, m.bandwidthRowLine(m.bandwidthRows[i], w))
+	}
+	if len(m.bandwidthRows) == 0 {
+		msg := "waiting for process counters..."
+		kind := roleMuted
+		if m.bandwidthErr != "" {
+			msg = "nettop: " + m.bandwidthErr
+			kind = roleError
+		} else if !m.bandwidthPending {
+			msg = "no process network activity"
+		}
+		lines = append(lines, m.style.paint(kind, pad("  "+msg, w)))
+	}
+	for len(lines) < h-3 {
+		lines = append(lines, "")
+	}
+	lines = append(lines, m.separator(w), m.statusLine(w), m.bandwidthFooter(w))
+	if len(lines) > h {
+		lines = lines[:h]
+	}
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (m *Model) bandwidthTitle(w int) string {
+	r := &row{}
+	r.add(roleAccent, "portdx")
+	r.add(roleDefault, "  ")
+	r.add(roleHeader, m.opt.Title)
+	r.add(roleDefault, "  ")
+	r.add(roleAccent, "process bandwidth")
+	r.add(roleMuted, "  (macOS)")
+	if len(m.bandwidthAllRows) > 0 {
+		r.add(roleMuted, fmt.Sprintf("  %d shown", len(m.bandwidthRows)))
+		if m.bandwidthLive > 0 {
+			r.add(roleMuted, fmt.Sprintf(" · %d live", m.bandwidthLive))
+		}
+	}
+	r.add(roleMuted, "  sort "+m.bandwidthSort.String())
+	if m.bandwidthAll {
+		r.add(roleMuted, " · all")
+	}
+	if m.netReady {
+		for _, withSpark := range []bool{true, false} {
+			if m.addRightParts(r, m.netRateParts(withSpark), w) {
+				break
+			}
+		}
+	}
+	return r.finish(m.style, w)
+}
+
+func (m *Model) bandwidthColumns(w int) string {
+	procW := w - 70
+	if procW < 10 {
+		procW = 10
+	}
+	r := &row{}
+	r.add(roleHeader, "  ")
+	addCol(r, roleHeader, "PROCESS", procW)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "PID", 7)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "AGE", 7)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "↓ RATE", 12)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "↑ RATE", 12)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "↓ TOTAL", 12)
+	r.add(roleDefault, " ")
+	addCol(r, roleHeader, "↑ TOTAL", 12)
+	return r.finish(m.style, w)
+}
+
+func (m *Model) bandwidthRowLine(entry bandwidthRow, w int) string {
+	procW := w - 70
+	if procW < 10 {
+		procW = 10
+	}
+	marker, markerRole := "○ ", roleMuted
+	if entry.RXRate+entry.TXRate > 0 {
+		marker, markerRole = "● ", roleRx
+	}
+	age := "-"
+	if !entry.Start.IsZero() {
+		age = humanAge(time.Since(entry.Start))
+	}
+	r := &row{}
+	r.add(markerRole, marker)
+	addCol(r, roleDefault, entry.Name, procW)
+	r.add(roleDefault, " ")
+	addCol(r, roleMuted, strconv.Itoa(entry.PID), 7)
+	r.add(roleDefault, " ")
+	addCol(r, roleMuted, age, 7)
+	r.add(roleDefault, " ")
+	addCol(r, roleRx, formatBitRate(entry.RXRate), 12)
+	r.add(roleDefault, " ")
+	addCol(r, roleTx, formatBitRate(entry.TXRate), 12)
+	r.add(roleDefault, " ")
+	addCol(r, roleMuted, formatBytes(entry.RXTotal), 12)
+	r.add(roleDefault, " ")
+	addCol(r, roleMuted, formatBytes(entry.TXTotal), 12)
+	return r.finish(m.style, w)
+}
+
+func (m *Model) bandwidthFooter(w int) string {
+	line := "j/k scroll · s sort · a all/traffic · r refresh · B/esc close · p pause · ? help · q quit"
+	if m.bandwidthIdle > 0 && w >= 120 {
+		line += fmt.Sprintf(" · %d idle hidden", m.bandwidthIdle)
+	}
+	if w >= 140 {
+		line += " · ● live ○ history"
+	}
 	return m.style.paint(roleMuted, pad(line, w))
 }
 
@@ -1087,7 +1339,18 @@ func (m *Model) summaryTitle(w int) string {
 	if m.rdnsOn {
 		r.add(roleMuted, " (dns)")
 	}
-	m.addRight(r, fmt.Sprintf("%d endpoints · %d conns", len(rows), total), w)
+	count := fmt.Sprintf("%d endpoints · %d conns", len(rows), total)
+	if m.netReady && w >= 120 {
+		prefix := []rowPart{{text: count, role: roleMuted}, {text: " · ", role: roleMuted}}
+		for _, withSpark := range []bool{true, false} {
+			parts := append([]rowPart{}, prefix...)
+			parts = append(parts, m.netRateParts(withSpark)...)
+			if m.addRightParts(r, parts, w) {
+				return r.finish(m.style, w)
+			}
+		}
+	}
+	m.addRight(r, count, w)
 	return r.finish(m.style, w)
 }
 
@@ -1187,6 +1450,9 @@ func (m *Model) summaryFooter(w int) string {
 		return m.style.paint(roleAccent, pad(line, w))
 	}
 	line := "j/k move · enter show connections · / filter · E back · D dns · p pause · ? help · q quit"
+	if nettop.Supported() && w >= 120 {
+		line = strings.Replace(line, "? help", "B bandwidth · ? help", 1)
+	}
 	return m.style.paint(roleMuted, pad(line, w))
 }
 
@@ -1218,9 +1484,20 @@ func (m *Model) renderHelp(w, h int) string {
 		"  Connections are read-only; kill from the listeners pane.",
 		"  Churn is +new/-closed since the last refresh; peers group by remote IP.",
 		"  App scope orders external (cyan), LAN (yellow), loopback (dim) peers.",
+		"  Host rates are machine-wide, exclude loopback, and sparkline the last 10 samples.",
 		"  D reverse DNS is opt-in, cached per IP, and shown as informational.",
 		"",
 		"  ? or esc to close",
+	}
+	if nettop.Supported() {
+		withBandwidth := make([]string, 0, len(lines)+1)
+		for _, line := range lines {
+			if strings.HasPrefix(line, "  p ") {
+				withBandwidth = append(withBandwidth, "  B             process bandwidth (macOS)")
+			}
+			withBandwidth = append(withBandwidth, line)
+		}
+		lines = withBandwidth
 	}
 	lines = fitLines(lines, w, h)
 	lines[0] = m.style.paint(roleHeader, lines[0])

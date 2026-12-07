@@ -15,6 +15,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"portdx/internal/model"
+	"portdx/internal/netrate"
+	"portdx/internal/nettop"
 	"portdx/internal/rdns"
 	"portdx/internal/service"
 	"portdx/internal/terminate"
@@ -88,6 +90,28 @@ type Model struct {
 	rdnsTried   map[string]bool
 	rdnsPending map[string]bool
 
+	netRead   func() (netrate.Counters, error)
+	netPrev   netrate.Counters
+	netPrevAt time.Time
+	netRX     float64 // bytes per second
+	netTX     float64 // bytes per second
+	netReady  bool
+	netRXHist []float64
+	netTXHist []float64
+
+	bandwidth        bool
+	bandwidthAll     bool
+	bandwidthSort    bandwidthSort
+	bandwidthPending bool
+	bandwidthErr     string
+	bandwidthOff     int
+	bandwidthIdle    int
+	bandwidthLive    int
+	bandwidthAllRows []bandwidthRow
+	bandwidthRows    []bandwidthRow
+	bandwidthPrev    map[int]nettop.Process
+	bandwidthPrevAt  time.Time
+
 	connSeen map[string]time.Time
 
 	prevConnections map[string]endpointMeta
@@ -122,6 +146,7 @@ func New(opt Options) *Model {
 		rdnsHosts:   make(map[string]string),
 		rdnsTried:   make(map[string]bool),
 		rdnsPending: make(map[string]bool),
+		netRead:     netrate.Read,
 	}
 }
 
@@ -230,6 +255,255 @@ func (m *Model) cachedHostFor(addr model.Addr) string {
 		return ""
 	}
 	return m.rdnsHosts[addr.IP.String()]
+}
+
+func (m *Model) sampleNetwork() {
+	m.sampleNetworkAt(time.Now())
+}
+
+func (m *Model) sampleNetworkAt(now time.Time) {
+	if m.netRead == nil {
+		return
+	}
+	current, err := m.netRead()
+	if err != nil {
+		m.netReady = false
+		return
+	}
+	if !m.netPrevAt.IsZero() {
+		elapsed := now.Sub(m.netPrevAt).Seconds()
+		if elapsed > 0 && current.RXBytes >= m.netPrev.RXBytes && current.TXBytes >= m.netPrev.TXBytes {
+			m.netRX = float64(current.RXBytes-m.netPrev.RXBytes) / elapsed
+			m.netTX = float64(current.TXBytes-m.netPrev.TXBytes) / elapsed
+			m.netReady = true
+			m.netRXHist = appendRateSample(m.netRXHist, m.netRX)
+			m.netTXHist = appendRateSample(m.netTXHist, m.netTX)
+		} else {
+			// Interface counters reset or the interface set changed.
+			m.netReady = false
+			m.netRXHist = m.netRXHist[:0]
+			m.netTXHist = m.netTXHist[:0]
+		}
+	}
+	m.netPrev = current
+	m.netPrevAt = now
+}
+
+const netHistorySamples = 10
+
+func appendRateSample(history []float64, rate float64) []float64 {
+	history = append(history, rate)
+	if len(history) > netHistorySamples {
+		history = history[len(history)-netHistorySamples:]
+	}
+	return history
+}
+
+func formatBitRate(bytesPerSecond float64) string {
+	bits := bytesPerSecond * 8
+	switch {
+	case bits >= 1e9:
+		return fmt.Sprintf("%.1f Gb/s", bits/1e9)
+	case bits >= 1e6:
+		return fmt.Sprintf("%.1f Mb/s", bits/1e6)
+	case bits >= 1e3:
+		return fmt.Sprintf("%.0f Kb/s", bits/1e3)
+	default:
+		return fmt.Sprintf("%.0f b/s", bits)
+	}
+}
+
+func formatBytes(n uint64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	value := float64(n)
+	units := []string{"KB", "MB", "GB", "TB", "PB"}
+	for _, name := range units {
+		value /= unit
+		if value < unit {
+			return fmt.Sprintf("%.1f %s", value, name)
+		}
+	}
+	return fmt.Sprintf("%.1f EB", value/unit)
+}
+
+func (m *Model) bandwidthCmd() tea.Cmd {
+	if !m.bandwidth || m.bandwidthPending || !nettop.Supported() {
+		return nil
+	}
+	m.bandwidthPending = true
+	ctx := m.ctx
+	return func() tea.Msg {
+		procs, err := nettop.Read(ctx)
+		return bandwidthMsg{procs: procs, err: err, at: time.Now()}
+	}
+}
+
+func (m *Model) applyBandwidth(procs []nettop.Process, now time.Time) {
+	info := m.processInfo()
+	elapsed := 0.0
+	if !m.bandwidthPrevAt.IsZero() {
+		elapsed = now.Sub(m.bandwidthPrevAt).Seconds()
+	}
+
+	next := make(map[int]nettop.Process, len(procs))
+	allRows := make([]bandwidthRow, 0, len(procs))
+	for _, proc := range procs {
+		meta := info[proc.PID]
+		name := meta.DisplayName()
+		if name == "" {
+			name = proc.Name
+		}
+		row := bandwidthRow{
+			Name:    name,
+			PID:     proc.PID,
+			Start:   meta.Start,
+			RXTotal: proc.RXBytes,
+			TXTotal: proc.TXBytes,
+		}
+		if prev, ok := m.bandwidthPrev[proc.PID]; ok && prev.Name == proc.Name && elapsed > 0 &&
+			proc.RXBytes >= prev.RXBytes && proc.TXBytes >= prev.TXBytes {
+			row.RXRate = float64(proc.RXBytes-prev.RXBytes) / elapsed
+			row.TXRate = float64(proc.TXBytes-prev.TXBytes) / elapsed
+		}
+		next[proc.PID] = proc
+		allRows = append(allRows, row)
+	}
+
+	m.bandwidthAllRows = allRows
+	m.bandwidthPrev = next
+	m.bandwidthPrevAt = now
+	m.bandwidthErr = ""
+	m.rebuildBandwidthRows()
+}
+
+func (m *Model) rebuildBandwidthRows() {
+	rows := make([]bandwidthRow, 0, len(m.bandwidthAllRows))
+	for _, row := range m.bandwidthAllRows {
+		if !m.bandwidthAll && row.RXTotal == 0 && row.TXTotal == 0 && row.RXRate == 0 && row.TXRate == 0 {
+			continue
+		}
+		rows = append(rows, row)
+	}
+
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		switch m.bandwidthSort {
+		case bandwidthSortLive:
+			ri, rj := a.RXRate+a.TXRate, b.RXRate+b.TXRate
+			if ri != rj {
+				return ri > rj
+			}
+			ti, tj := a.RXTotal+a.TXTotal, b.RXTotal+b.TXTotal
+			if ti != tj {
+				return ti > tj
+			}
+		case bandwidthSortName:
+			if a.Name != b.Name {
+				return a.Name < b.Name
+			}
+		case bandwidthSortAge:
+			switch {
+			case a.Start.IsZero() && !b.Start.IsZero():
+				return false
+			case !a.Start.IsZero() && b.Start.IsZero():
+				return true
+			case !a.Start.IsZero() && !b.Start.IsZero() && !a.Start.Equal(b.Start):
+				return a.Start.Before(b.Start)
+			}
+		default: // bandwidthSortTotal
+			ai, bj := a.RXTotal+a.TXTotal, b.RXTotal+b.TXTotal
+			if ai != bj {
+				return ai > bj
+			}
+		}
+		return a.Name < b.Name
+	})
+
+	m.bandwidthRows = rows
+	m.bandwidthLive = 0
+	for _, row := range rows {
+		if row.RXRate+row.TXRate > 0 {
+			m.bandwidthLive++
+		}
+	}
+	m.bandwidthIdle = 0
+	if !m.bandwidthAll {
+		m.bandwidthIdle = len(m.bandwidthAllRows) - len(rows)
+	}
+	m.clampBandwidth()
+}
+
+func (m *Model) cycleBandwidthSort() {
+	switch m.bandwidthSort {
+	case bandwidthSortTotal:
+		m.bandwidthSort = bandwidthSortLive
+	case bandwidthSortLive:
+		m.bandwidthSort = bandwidthSortName
+	case bandwidthSortName:
+		m.bandwidthSort = bandwidthSortAge
+	default:
+		m.bandwidthSort = bandwidthSortTotal
+	}
+	m.bandwidthOff = 0
+	m.rebuildBandwidthRows()
+	m.setStatus("bandwidth sort: " + m.bandwidthSort.String())
+}
+
+func (m *Model) toggleBandwidthAll() {
+	m.bandwidthAll = !m.bandwidthAll
+	m.bandwidthOff = 0
+	m.rebuildBandwidthRows()
+	state := "traffic only"
+	if m.bandwidthAll {
+		state = "all processes"
+	}
+	m.setStatus("bandwidth: " + state)
+}
+
+func (m *Model) processInfo() map[int]model.Process {
+	info := make(map[int]model.Process)
+	for _, b := range m.bindings {
+		for _, p := range b.Processes {
+			if _, ok := info[p.PID]; ok {
+				continue
+			}
+			info[p.PID] = p
+		}
+	}
+	return info
+}
+
+func (m *Model) bandwidthBodyRows() int {
+	rows := m.height - 6
+	if rows < 1 {
+		rows = 1
+	}
+	return rows
+}
+
+func (m *Model) clampBandwidth() {
+	if len(m.bandwidthRows) == 0 {
+		m.bandwidthOff = 0
+		return
+	}
+	max := len(m.bandwidthRows) - m.bandwidthBodyRows()
+	if max < 0 {
+		max = 0
+	}
+	if m.bandwidthOff > max {
+		m.bandwidthOff = max
+	}
+	if m.bandwidthOff < 0 {
+		m.bandwidthOff = 0
+	}
+}
+
+func (m *Model) moveBandwidth(delta int) {
+	m.bandwidthOff += delta
+	m.clampBandwidth()
 }
 
 func (m *Model) refreshCmd() tea.Cmd {
@@ -632,6 +906,44 @@ func firstProcessName(b model.Binding) string {
 		}
 	}
 	return "~hidden"
+}
+
+type bandwidthSort uint8
+
+const (
+	bandwidthSortTotal bandwidthSort = iota
+	bandwidthSortLive
+	bandwidthSortName
+	bandwidthSortAge
+)
+
+func (s bandwidthSort) String() string {
+	switch s {
+	case bandwidthSortLive:
+		return "live"
+	case bandwidthSortName:
+		return "name"
+	case bandwidthSortAge:
+		return "age"
+	default:
+		return "total"
+	}
+}
+
+type bandwidthRow struct {
+	Name    string
+	PID     int
+	Start   time.Time
+	RXRate  float64
+	TXRate  float64
+	RXTotal uint64
+	TXTotal uint64
+}
+
+type bandwidthMsg struct {
+	procs []nettop.Process
+	err   error
+	at    time.Time
 }
 
 type endpointSummary struct {

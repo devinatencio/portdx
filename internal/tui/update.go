@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"portdx/internal/model"
+	"portdx/internal/nettop"
 )
 
 // Update implements tea.Model.
@@ -66,11 +67,36 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		m.trackConnections()
 		m.lastRefresh = time.Now()
+		m.sampleNetwork()
 		if m.summary {
 			m.buildSummary()
 		}
 		m.applyFilter()
-		return m, m.rdnsCmd()
+		rdns := m.rdnsCmd()
+		bw := m.bandwidthCmd()
+		if rdns != nil && bw != nil {
+			return m, tea.Batch(rdns, bw)
+		}
+		if rdns != nil {
+			return m, rdns
+		}
+		if bw != nil {
+			return m, bw
+		}
+		return m, nil
+
+	case bandwidthMsg:
+		m.bandwidthPending = false
+		if msg.err != nil {
+			m.bandwidthErr = msg.err.Error()
+			m.bandwidthRows = nil
+			m.bandwidthAllRows = nil
+			m.bandwidthIdle = 0
+			m.bandwidthLive = 0
+			return m, nil
+		}
+		m.applyBandwidth(msg.procs, msg.at)
+		return m, nil
 
 	case rdnsMsg:
 		for _, ip := range msg.ips {
@@ -125,6 +151,7 @@ func (m *Model) resize(w, h int) {
 		m.zoom = false
 	}
 	m.applyFilter()
+	m.clampBandwidth()
 }
 
 func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
@@ -164,6 +191,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.help = false
 		}
 		return nil
+	}
+
+	if m.bandwidth {
+		return m.handleBandwidthKey(msg)
 	}
 
 	if m.summary {
@@ -272,6 +303,11 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			return m.rdnsCmd()
 		}
 		m.setStatus("remote hostnames off")
+	case "B":
+		if !nettop.Supported() {
+			return nil
+		}
+		return m.openBandwidth()
 	case "E":
 		if m.summaryBack != nil {
 			m.restoreSummary()
@@ -407,6 +443,11 @@ func (m *Model) handleSummaryKey(msg tea.KeyPressMsg) tea.Cmd {
 			return m.rdnsCmd()
 		}
 		m.setStatus("remote hostnames off")
+	case "B":
+		if !nettop.Supported() {
+			return nil
+		}
+		return m.openBandwidth()
 	case "p":
 		m.paused = !m.paused
 		if m.paused {
@@ -421,6 +462,63 @@ func (m *Model) handleSummaryKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.filter = ""
 			m.applyFilter()
 		}
+	}
+	return nil
+}
+
+func (m *Model) openBandwidth() tea.Cmd {
+	m.bandwidth = true
+	m.summary = false
+	m.details = false
+	m.bandwidthAll = false
+	m.bandwidthSort = bandwidthSortTotal
+	m.bandwidthOff = 0
+	m.bandwidthIdle = 0
+	m.bandwidthLive = 0
+	m.bandwidthErr = ""
+	m.bandwidthAllRows = nil
+	m.bandwidthRows = nil
+	m.bandwidthPrev = nil
+	m.bandwidthPrevAt = time.Time{}
+	m.setStatus("process bandwidth (macOS)")
+	return m.bandwidthCmd()
+}
+
+func (m *Model) handleBandwidthKey(msg tea.KeyPressMsg) tea.Cmd {
+	switch key := msg.String(); key {
+	case "q":
+		return tea.Quit
+	case "B", "esc":
+		m.bandwidth = false
+		m.setStatus("bandwidth view closed")
+	case "j", "down":
+		m.moveBandwidth(1)
+	case "k", "up":
+		m.moveBandwidth(-1)
+	case "s":
+		m.cycleBandwidthSort()
+	case "a":
+		m.toggleBandwidthAll()
+	case "g", "home":
+		m.bandwidthOff = 0
+		m.clampBandwidth()
+	case "G", "end":
+		m.moveBandwidth(len(m.bandwidthRows))
+	case "pgdown":
+		m.moveBandwidth(m.bandwidthBodyRows())
+	case "pgup":
+		m.moveBandwidth(-m.bandwidthBodyRows())
+	case "r":
+		return m.refreshCmd()
+	case "p":
+		m.paused = !m.paused
+		if m.paused {
+			m.setStatus("paused (r refreshes once)")
+		} else {
+			m.setStatus("resumed")
+		}
+	case "?":
+		m.help = true
 	}
 	return nil
 }

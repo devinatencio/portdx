@@ -11,6 +11,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"portdx/internal/model"
+	"portdx/internal/netrate"
+	"portdx/internal/nettop"
 )
 
 func testBinding(port uint16, proto model.Proto, pid int, cmd, user string) model.Binding {
@@ -312,6 +314,211 @@ func TestLayout(t *testing.T) {
 	wide := layoutFor(200, true)
 	if wide.localWidth < 47 || wide.remoteWidth < 47 {
 		t.Errorf("200 cols: local=%d remote=%d, want full IPv6 addrs", wide.localWidth, wide.remoteWidth)
+	}
+}
+
+func TestApplyBandwidth(t *testing.T) {
+	m := testModel()
+	now := time.Now()
+	m.applyBandwidth([]nettop.Process{
+		{Name: "Spotify", PID: 100, RXBytes: 1000, TXBytes: 500},
+		{Name: "Idle", PID: 200},
+	}, now)
+
+	if len(m.bandwidthRows) != 1 {
+		t.Fatalf("rows = %d, want 1 (idle filtered)", len(m.bandwidthRows))
+	}
+	if m.bandwidthRows[0].RXTotal != 1000 || m.bandwidthRows[0].TXTotal != 500 {
+		t.Errorf("totals = %+v", m.bandwidthRows[0])
+	}
+	if m.bandwidthIdle != 1 {
+		t.Errorf("idle = %d, want 1", m.bandwidthIdle)
+	}
+
+	m.applyBandwidth([]nettop.Process{
+		{Name: "Spotify", PID: 100, RXBytes: 3000, TXBytes: 1500},
+		{Name: "Idle", PID: 200},
+	}, now.Add(time.Second))
+	if m.bandwidthRows[0].RXRate != 2000 || m.bandwidthRows[0].TXRate != 1000 {
+		t.Errorf("rates = %.0f/%.0f, want 2000/1000", m.bandwidthRows[0].RXRate, m.bandwidthRows[0].TXRate)
+	}
+}
+
+func TestBandwidthSortAndShowAll(t *testing.T) {
+	m := testModel()
+	now := time.Now()
+	m.applyBandwidth([]nettop.Process{
+		{Name: "A", PID: 1, RXBytes: 10000},
+		{Name: "B", PID: 2, RXBytes: 1000},
+		{Name: "Idle", PID: 3},
+	}, now)
+	if len(m.bandwidthRows) != 2 || m.bandwidthRows[0].Name != "A" {
+		t.Fatalf("default total sort = %+v, want A first", m.bandwidthRows)
+	}
+
+	m.applyBandwidth([]nettop.Process{
+		{Name: "A", PID: 1, RXBytes: 11000},
+		{Name: "B", PID: 2, RXBytes: 7000},
+		{Name: "Idle", PID: 3},
+	}, now.Add(time.Second))
+	m.bandwidthSort = bandwidthSortLive
+	m.rebuildBandwidthRows()
+	if len(m.bandwidthRows) != 2 || m.bandwidthRows[0].Name != "B" {
+		t.Errorf("live sort = %+v, want B first", m.bandwidthRows)
+	}
+	if m.bandwidthLive != 2 {
+		t.Errorf("live count = %d, want 2", m.bandwidthLive)
+	}
+
+	m.toggleBandwidthAll()
+	if len(m.bandwidthRows) != 3 {
+		t.Errorf("all rows = %d, want 3", len(m.bandwidthRows))
+	}
+	if m.bandwidthIdle != 0 {
+		t.Errorf("idle hidden = %d, want 0 when all shown", m.bandwidthIdle)
+	}
+}
+
+func TestBandwidthPageRendering(t *testing.T) {
+	m := testModel()
+	m.width, m.height = 200, 24
+	m.bandwidth = true
+	m.bandwidthRows = []bandwidthRow{
+		{
+			Name:    "Spotify",
+			PID:     17821,
+			RXRate:  1_000_000,
+			TXRate:  125_000,
+			RXTotal: 2_000_000_000,
+			TXTotal: 500_000_000,
+		},
+		{
+			Name:    "mDNSResponder",
+			PID:     537,
+			RXTotal: 2_400_000_000,
+			TXTotal: 1_200_000_000,
+		},
+	}
+
+	out := m.View().Content
+	for _, want := range []string{"process bandwidth", "● Spotify", "○ mDNSResponder", "17821", "AGE", "↓ RATE", "↑ TOTAL"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("bandwidth page missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestBandwidthKeyVisibility(t *testing.T) {
+	m := testModel()
+	m.width, m.height = 200, 24
+	if nettop.Supported() {
+		if !strings.Contains(m.footerLine(200, false), "B bandwidth") {
+			t.Errorf("footer missing B on supported platform:\n%s", m.footerLine(200, false))
+		}
+		if !strings.Contains(m.renderHelp(200, 40), "process bandwidth") {
+			t.Error("help missing process bandwidth on supported platform")
+		}
+	} else {
+		if strings.Contains(m.footerLine(200, false), "B bandwidth") {
+			t.Errorf("footer shows B on unsupported platform:\n%s", m.footerLine(200, false))
+		}
+		if strings.Contains(m.renderHelp(200, 40), "process bandwidth") {
+			t.Error("help shows process bandwidth on unsupported platform")
+		}
+	}
+}
+
+func TestFormatBitRate(t *testing.T) {
+	for _, tt := range []struct {
+		bytesPerSecond float64
+		want           string
+	}{
+		{0, "0 b/s"},
+		{1000, "8 Kb/s"},
+		{125_000, "1.0 Mb/s"},
+		{1_000_000, "8.0 Mb/s"},
+		{125_000_000, "1.0 Gb/s"},
+	} {
+		if got := formatBitRate(tt.bytesPerSecond); got != tt.want {
+			t.Errorf("formatBitRate(%v) = %q, want %q", tt.bytesPerSecond, got, tt.want)
+		}
+	}
+}
+
+func TestSampleNetworkRate(t *testing.T) {
+	m := testModel()
+	calls := 0
+	m.netRead = func() (netrate.Counters, error) {
+		calls++
+		if calls == 1 {
+			return netrate.Counters{RXBytes: 1000, TXBytes: 500}, nil
+		}
+		return netrate.Counters{RXBytes: 3000, TXBytes: 1500}, nil
+	}
+
+	now := time.Now()
+	m.sampleNetworkAt(now)
+	if m.netReady {
+		t.Fatal("rate ready after baseline sample")
+	}
+	m.sampleNetworkAt(now.Add(time.Second))
+	if !m.netReady {
+		t.Fatal("rate not ready after second sample")
+	}
+	if m.netRX != 2000 || m.netTX != 1000 {
+		t.Errorf("rates = %.0f/%.0f, want 2000/1000", m.netRX, m.netTX)
+	}
+	if len(m.netRXHist) != 1 || len(m.netTXHist) != 1 {
+		t.Errorf("history lengths = %d/%d, want 1/1", len(m.netRXHist), len(m.netTXHist))
+	}
+}
+
+func TestSparkline(t *testing.T) {
+	got := sparkline([]float64{20, 100}, 2)
+	runes := []rune(got)
+	if len(runes) != 2 {
+		t.Fatalf("sparkline width = %d, want 2", len(runes))
+	}
+	if runes[0] >= runes[1] {
+		t.Errorf("sparkline did not scale to the larger value: %q", got)
+	}
+	if runes[1] != '█' {
+		t.Errorf("peak = %q, want full block", string(runes[1]))
+	}
+
+	padded := sparkline([]float64{1, 2, 3}, 10)
+	if n := len([]rune(padded)); n != 10 {
+		t.Errorf("padded sparkline width = %d, want 10", n)
+	}
+}
+
+func TestNetRateRendering(t *testing.T) {
+	m := testModel()
+	m.netReady = true
+	m.netRX = 1_000_000
+	m.netTX = 125_000
+
+	if got := m.headerLine(240, false); !strings.Contains(got, "host ↓ 8.0 Mb/s  ↑ 1.0 Mb/s") {
+		t.Errorf("wide header missing host rate:\n%s", got)
+	}
+	if got := m.statusLine(80); !strings.Contains(got, "host ↓ 8.0 Mb/s  ↑ 1.0 Mb/s") {
+		t.Errorf("narrow status missing host rate:\n%s", got)
+	}
+
+	m.netRXHist = []float64{100_000, 500_000, 1_000_000}
+	m.netTXHist = []float64{50_000, 75_000, 125_000}
+	if got := m.headerLine(240, false); !strings.ContainsAny(got, "▁▂▃▄▅▆▇█") {
+		t.Errorf("wide header missing sparkline:\n%s", got)
+	}
+}
+
+func TestNetRateColors(t *testing.T) {
+	th := theme{color: true}
+	if got := th.paint(roleRx, "↓"); !strings.Contains(got, ansiCyan) {
+		t.Errorf("RX paint = %q, want cyan", got)
+	}
+	if got := th.paint(roleTx, "↑"); !strings.Contains(got, ansiMagenta) {
+		t.Errorf("TX paint = %q, want magenta", got)
 	}
 }
 

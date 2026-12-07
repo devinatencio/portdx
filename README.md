@@ -47,12 +47,8 @@ layout and rendering are local (no Lip Gloss or Bubbles).
 brew install devinatencio/tap/portdx
 ```
 
-The tap builds from source with Go and installs the man page. Maintainers can
-create the release source asset with:
-
-```sh
-./scripts/package-homebrew-source.sh
-```
+The tap builds from source from the GitHub tag archive and installs the man
+page. Use `brew install --HEAD devinatencio/tap/portdx` for the latest `main`.
 
 ## Linux packages
 
@@ -220,6 +216,27 @@ portdx  all ports                      12 listener(s)  updated 0s
 j/k move  r refresh  / filter  x kill  enter details  ? help  q quit
 ```
 
+After two refresh samples, the header also shows machine-wide throughput:
+
+```text
+14 listener(s) · host ↓ 1.3 Mb/s ▁▂▃▅▇▆  ↑ 128 Kb/s ▁▂▁▂▃▂
+```
+
+Download is cyan, upload is magenta. After three samples, each direction gets
+a 10-sample sparkline scaled to the current window. The numeric values remain
+authoritative. Loopback is excluded. On a host with bridges, VPNs, or containers,
+the total can include overlapping interfaces, so this is an approximate
+host-wide rate, not a per-connection or per-app rate.
+
+On macOS, press `B` for the **process bandwidth** page. It samples `nettop`
+cumulative per-process byte counters and shows current RX/TX rates plus totals.
+The default list is stable, sorted by lifetime bytes. A cyan `●` marks live
+traffic; a dim `○` marks historical-only traffic. `s` cycles sorting between
+total, live, name, and age. `a` toggles between processes with traffic and all
+processes. `AGE` shows process age when known. This is per process, not per
+connection: app helpers appear as separate rows. On Linux the page and key are
+unavailable.
+
 | Key | Action |
 |---|---|
 | `j`/`k`, arrows | move selection |
@@ -233,6 +250,7 @@ j/k move  r refresh  / filter  x kill  enter details  ? help  q quit
 | `A` | toggle app/port scope (app is the default for connections) |
 | `O` | outbound-only view (client-side sockets) |
 | `D` | toggle reverse-DNS names for remote peers |
+| `B` | per-process bandwidth page (macOS only) |
 | `E` | external endpoint summary (unique IP:port + service) |
 | `z` | zoom the focused pane to full width / split again |
 | `C` | all connections across every listener (toggle) |
@@ -323,6 +341,8 @@ internal/linux     netlink + /proc socket tables, fd scan, process metadata
 internal/darwin    lsof parser, ps metadata
 internal/group     dual-stack, SO_REUSEPORT, shared-socket grouping
 internal/hint      docker-proxy/container forwarder hints
+internal/netrate    host interface byte counters and transfer rates
+internal/nettop     macOS per-process network counters for the bandwidth page
 internal/rdns      timeout-bounded PTR lookups with a per-session cache
 internal/terminate shared kill pipeline (CLI + TUI)
 internal/tui       Bubble Tea v2 model + local renderer
@@ -406,6 +426,8 @@ workload inside the container.
 - [x] External endpoint summary (IP:port + service)
 - [x] Connection churn/aggregation (new/closed rates, top remote peers)
 - [x] Optional reverse DNS with per-session caching
+- [x] Host network throughput in the TUI header
+- [x] macOS per-process bandwidth page (nettop)
 - [x] Linux `.deb` / `.rpm` packaging
 - [ ] Cross-platform release packaging (GoReleaser, Homebrew, Scoop)
 
