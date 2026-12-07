@@ -229,15 +229,23 @@ func (m *Model) headerLine(w int, connections bool) string {
 	if m.outboundOnly {
 		mode = "outbound"
 	}
+	if connections && m.zoom {
+		if sel := m.selectedListenerBinding(); sel != nil {
+			mode = fmt.Sprintf("connections :%d", sel.Socket.Local.Port)
+		}
+	}
 	r.add(roleAccent, mode)
 	if m.zoom {
 		r.add(roleMuted, " (zoom)")
 	}
-	if m.appScope {
+	if m.appScope && m.twoPane() {
 		r.add(roleMuted, " (app)")
 	}
 	if m.rdnsOn {
 		r.add(roleMuted, " (dns)")
+	}
+	if m.udp {
+		r.add(roleMuted, " (udp)")
 	}
 
 	count := fmt.Sprintf("%d %s", len(m.activeRows()), noun)
@@ -603,15 +611,9 @@ func (m *Model) statusLine(w int) string {
 		case m.filter != "":
 			left = "filter " + strconv.Quote(m.filter)
 		case m.activePane() == paneConnections && (!m.twoPane() || m.zoom):
-			left = m.peerChurnText()
-			if hint := m.hiddenOwnerHint(); hint != "" {
-				if left != "" {
-					left += " · "
-				}
-				left += hint
-			}
+			left = joinHints(m.peerChurnText(), m.hiddenOwnerHint(), m.connectionScopeHint())
 		default:
-			left = m.hiddenOwnerHint()
+			left = joinHints(m.hiddenOwnerHint(), m.connectionScopeHint())
 		}
 	}
 
@@ -675,6 +677,16 @@ func (m *Model) hiddenOwnerHint() string {
 	return fmt.Sprintf("%d owner(s) hidden", n)
 }
 
+func joinHints(parts ...string) string {
+	nonempty := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part != "" {
+			nonempty = append(nonempty, part)
+		}
+	}
+	return strings.Join(nonempty, " · ")
+}
+
 func (m *Model) footerLine(w int, connections bool) string {
 	if m.confirm {
 		b := m.selectedListenerBinding()
@@ -727,6 +739,9 @@ func (m *Model) footerLine(w int, connections bool) string {
 	}
 	if w >= 100 {
 		line = strings.Replace(line, "? help", "D dns · ? help", 1)
+	}
+	if w >= 140 {
+		line = strings.Replace(line, "D dns", "D dns · u udp", 1)
 	}
 	if nettop.Supported() && w >= 120 {
 		line = strings.Replace(line, "? help", "B bandwidth · ? help", 1)
@@ -847,6 +862,9 @@ func (m *Model) twoPaneTitle(w int) string {
 	if m.rdnsOn {
 		r.add(roleMuted, "  (dns)")
 	}
+	if m.udp {
+		r.add(roleMuted, "  (udp)")
+	}
 	if m.netReady {
 		for _, withSpark := range []bool{true, false} {
 			if m.addRightParts(r, m.netRateParts(withSpark), w) {
@@ -874,9 +892,9 @@ func (m *Model) rightPaneHeader(w int) string {
 	if m.focus == paneConnections {
 		kind = roleAccent
 	}
+	r.add(kind, "CONNECTIONS")
 	sel := m.selectedListenerBinding()
 	if sel == nil {
-		r.add(kind, "CONNECTIONS")
 		return r.finish(m.style, w)
 	}
 
@@ -887,13 +905,15 @@ func (m *Model) rightPaneHeader(w int) string {
 		suffix = fmt.Sprintf("(%d local · %d app)", localN, appN)
 	}
 
-	r.add(kind, fmt.Sprintf(":%d", sel.Socket.Local.Port))
+	port := fmt.Sprintf(":%d", sel.Socket.Local.Port)
+	r.add(roleDefault, "  ")
+	r.add(kind, port)
 	r.add(roleDefault, "  ")
 	cmd := processSummary(*sel)
 	if cmd == "" {
 		cmd = "-"
 	}
-	budget := w - textWidth(fmt.Sprintf(":%d  ", sel.Socket.Local.Port)) - textWidth(suffix) - 3
+	budget := w - textWidth("CONNECTIONS  ") - textWidth(port) - textWidth(suffix) - 4
 	if budget < 8 {
 		budget = 8
 	}
@@ -1152,6 +1172,9 @@ func (m *Model) footerTwoPane(w int) string {
 	line := "j/k move · tab connections · x kill · " + appKey + " · enter details · / filter · z zoom · C all · O outbound · E summary · D dns · p pause · ? help · q quit"
 	if m.focus == paneConnections {
 		line = "j/k move · tab listeners · " + appKey + " · enter details · / filter · z zoom · C all · O outbound · E summary · D dns · p pause · ? help · q quit"
+	}
+	if w >= 140 {
+		line = strings.Replace(line, "D dns", "D dns · u udp", 1)
 	}
 	if nettop.Supported() && w >= 120 {
 		line = strings.Replace(line, "? help", "B bandwidth · ? help", 1)
@@ -1473,6 +1496,7 @@ func (m *Model) renderHelp(w, h int) string {
 		"  A             toggle app/port scope (app by default)",
 		"  O             outbound-only view (client-side sockets)",
 		"  D             reverse-DNS names for remote peers",
+		"  u             include UDP sockets (toggle)",
 		"  E             external endpoint summary",
 		"  E / esc       back to summary after a drill-down",
 		"  z             zoom the focused pane / split",
@@ -1482,6 +1506,7 @@ func (m *Model) renderHelp(w, h int) string {
 		"",
 		"  Notes: dual-stack, reuseport, shared socket, forwarded.",
 		"  Connections are read-only; kill from the listeners pane.",
+		"  Client-only processes (no listener) appear in C all or O outbound.",
 		"  Churn is +new/-closed since the last refresh; peers group by remote IP.",
 		"  App scope orders external (cyan), LAN (yellow), loopback (dim) peers.",
 		"  Host rates are machine-wide, exclude loopback, and sparkline the last 10 samples.",

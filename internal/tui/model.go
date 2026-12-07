@@ -78,6 +78,7 @@ type Model struct {
 	allConns     bool
 	appScope     bool
 	outboundOnly bool
+	udp          bool
 	summary      bool
 	summaryRows  []endpointSummary
 	summarySel   int
@@ -139,6 +140,7 @@ func New(opt Options) *Model {
 		height:      24,
 		showConns:   opt.Connections,
 		appScope:    opt.Connections,
+		udp:         opt.UDP,
 		connSeen:    make(map[string]time.Time),
 		churnByPort: make(map[serviceKey]connChurn),
 		rdnsOn:      opt.RDNS,
@@ -191,7 +193,7 @@ func (m *Model) fetchCmd() tea.Cmd {
 		if m.opt.Fetch == nil {
 			return bindingsMsg{err: fmt.Errorf("tui: no fetch function")}
 		}
-		bindings, err := m.opt.Fetch(m.ctx)
+		bindings, err := m.opt.Fetch(m.ctx, m.udp)
 		return bindingsMsg{bindings: bindings, err: err}
 	}
 }
@@ -847,6 +849,62 @@ func (m *Model) outboundConnections() []model.Binding {
 	}
 	sortOutboundConnections(out)
 	return out
+}
+
+// clientOnlyProcessCount counts processes that own outbound sockets but no
+// listener. Connections accepted on a listening port (for example sshd-session)
+// are excluded, as are processes that own any listener elsewhere.
+func (m *Model) clientOnlyProcessCount() int {
+	listenerPorts := make(map[serviceKey]bool, len(m.allListeners))
+	listenerPIDs := make(map[int]bool)
+	for _, b := range m.allListeners {
+		listenerPorts[serviceKey{proto: b.Socket.Proto, port: b.Socket.Local.Port}] = true
+		for _, p := range b.Processes {
+			listenerPIDs[p.PID] = true
+		}
+	}
+
+	seen := make(map[int]bool)
+	for _, b := range m.connections {
+		if b.Socket.Remote.Port == 0 {
+			continue
+		}
+		switch b.Socket.State {
+		case model.TimeWait, model.Close:
+			continue
+		}
+		if listenerPorts[serviceKey{proto: b.Socket.Proto, port: b.Socket.Local.Port}] {
+			continue
+		}
+		for _, p := range b.Processes {
+			if p.PID == 0 || listenerPIDs[p.PID] {
+				continue
+			}
+			seen[p.PID] = true
+		}
+	}
+	return len(seen)
+}
+
+// connectionScopeHint points out traffic that the selected-listener view cannot
+// show, so the C and O views are discoverable.
+func (m *Model) connectionScopeHint() string {
+	if m.allConns || m.outboundOnly || m.summary || m.bandwidth {
+		return ""
+	}
+	// A single-pane connections view already shows every connection.
+	if m.activePane() == paneConnections && !m.twoPane() && !m.zoom {
+		return ""
+	}
+	n := m.clientOnlyProcessCount()
+	if n == 0 {
+		return ""
+	}
+	noun := "processes"
+	if n == 1 {
+		noun = "process"
+	}
+	return fmt.Sprintf("%d client-only %s · O outbound · C all", n, noun)
 }
 
 // sortOutboundConnections orders external → LAN → loopback globally, then

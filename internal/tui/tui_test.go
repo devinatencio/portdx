@@ -3,6 +3,7 @@
 package tui
 
 import (
+	"context"
 	"net/netip"
 	"strings"
 	"testing"
@@ -1394,6 +1395,84 @@ func TestNoteText(t *testing.T) {
 	for _, want := range []string{"forwarded", "dual-stack", "reuseport x2", "shared socket"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("noteText = %q, missing %q", got, want)
+		}
+	}
+}
+
+func TestUDPToggleRefetches(t *testing.T) {
+	var got []bool
+	m := New(Options{
+		Title: "all ports",
+		Fetch: func(_ context.Context, udp bool) ([]model.Binding, error) {
+			got = append(got, udp)
+			return nil, nil
+		},
+	})
+	m.width, m.height = 120, 30
+
+	if m.udp {
+		t.Fatal("udp = true by default")
+	}
+	cmd := m.handleKey(key("u"))
+	if !m.udp {
+		t.Fatal("udp = false after u")
+	}
+	if cmd == nil {
+		t.Fatal("u did not trigger a refresh")
+	}
+	_, _ = m.Update(cmd())
+	if len(got) != 1 || !got[0] {
+		t.Fatalf("fetch udp flags = %v, want [true]", got)
+	}
+
+	cmd = m.handleKey(key("u"))
+	if m.udp {
+		t.Fatal("udp = true after second u")
+	}
+	_, _ = m.Update(cmd())
+	if len(got) != 2 || got[1] {
+		t.Fatalf("fetch udp flags = %v, want [true false]", got)
+	}
+}
+
+func TestClientOnlyHint(t *testing.T) {
+	sshd := testBinding(22, model.TCP, 100, "sshd", "root")
+	proxy := testBinding(443, model.TCP, 200, "haproxy", "root")
+	inbound := testConnection(22, "10.0.0.5:5555", model.Established, 101, "sshd-session", "root")
+	proxyOut := testConnection(50000, "10.0.0.6:443", model.Established, 200, "haproxy", "root")
+	clientA := testConnection(50001, "15.204.238.218:443", model.Established, 300, "vespid-shield", "root")
+	clientB := testConnection(50002, "[2604:2dc0:101:200::950]:18443", model.Established, 301, "driftkeep", "root")
+
+	m := testModel(sshd, proxy, inbound, proxyOut, clientA, clientB)
+	if got := m.clientOnlyProcessCount(); got != 2 {
+		t.Fatalf("client-only count = %d, want 2", got)
+	}
+	hint := m.connectionScopeHint()
+	for _, want := range []string{"2 client-only processes", "O outbound", "C all"} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("hint = %q, missing %q", hint, want)
+		}
+	}
+
+	m.allConns = true
+	if hint := m.connectionScopeHint(); hint != "" {
+		t.Errorf("all-connections hint = %q, want empty", hint)
+	}
+}
+
+func TestConnectionsPaneScopeLabel(t *testing.T) {
+	listener := testBinding(8080, model.TCP, 1, "node server.js", "dev")
+	conn := testConnection(8080, "10.0.0.5:51234", model.Established, 1, "node server.js", "dev")
+
+	m := testModel(listener, conn)
+	m.width = 140
+	m.height = 30
+	m.handleKey(key("c"))
+
+	out := m.View().Content
+	for _, want := range []string{"CONNECTIONS", ":8080", "connections: selected app"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("connections pane missing %q:\n%s", want, out)
 		}
 	}
 }

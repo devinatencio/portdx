@@ -82,8 +82,10 @@ func runTUI(ctx context.Context, opt cli.Options) int {
 		return 2
 	}
 
-	fetch := func(ctx context.Context) ([]model.Binding, error) {
-		bindings, err := resolve.Bindings(ctx, backendOptions(opt))
+	fetch := func(ctx context.Context, udp bool) ([]model.Binding, error) {
+		backend := backendOptions(opt)
+		backend.UDP = udp
+		bindings, err := resolve.Bindings(ctx, backend)
 		if err != nil {
 			return nil, err
 		}
@@ -92,7 +94,7 @@ func runTUI(ctx context.Context, opt cli.Options) int {
 		// listener rows with ListenerMatch.
 		out := make([]model.Binding, 0, len(bindings))
 		for _, b := range bindings {
-			if !opt.UDP && b.Socket.Proto == model.UDP {
+			if !udp && b.Socket.Proto == model.UDP {
 				continue
 			}
 			out = append(out, b)
@@ -107,6 +109,7 @@ func runTUI(ctx context.Context, opt cli.Options) int {
 		KillTimeout:   opt.Timeout,
 		Connections:   opt.Connections,
 		RDNS:          opt.RDNS,
+		UDP:           opt.UDP,
 		ListenerMatch: func(port uint16) bool { return matchPort(port, opt.Ports, opt.All) },
 		Fetch:         fetch,
 	})

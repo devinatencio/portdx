@@ -250,6 +250,7 @@ unavailable.
 | `A` | toggle app/port scope (app is the default for connections) |
 | `O` | outbound-only view (client-side sockets) |
 | `D` | toggle reverse-DNS names for remote peers |
+| `u` | toggle UDP sockets (or start with `--udp`) |
 | `B` | per-process bandwidth page (macOS only) |
 | `E` | external endpoint summary (unique IP:port + service) |
 | `z` | zoom the focused pane to full width / split again |
@@ -304,6 +305,10 @@ external → LAN → loopback globally, with apps grouped inside each scope, so
 Spotify/Studio internet peers are at the top. This is the fastest answer to
 “what is this machine talking to?” `O` again returns to all connections; `c`
 goes back to listeners.
+
+The status line reports how many client-only processes are hidden from the
+selected-listener inspector and points at `O` outbound / `C` all. `u` toggles
+UDP sockets at runtime; the header shows `(udp)` while they are included.
 
 Press `E` for the **external endpoint summary**: unique `IP:port` rows with a
 service name (`443 https`, `53 domain`), connection count, and the apps using

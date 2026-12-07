@@ -15,6 +15,9 @@ type Options struct {
 	KillTimeout   time.Duration
 	Connections   bool // start in the connections view
 	RDNS          bool // start with reverse-DNS names enabled
+	UDP           bool // include UDP sockets
 	ListenerMatch func(uint16) bool
-	Fetch         func(context.Context) ([]model.Binding, error)
+	// Fetch returns the current socket snapshot. The bool controls whether UDP
+	// sockets are included, so the TUI can toggle UDP without restarting.
+	Fetch func(context.Context, bool) ([]model.Binding, error)
 }

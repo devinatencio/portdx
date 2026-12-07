@@ -247,10 +247,14 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.zoom = false
 		m.focus = paneListeners
 		if m.showConns {
-			m.appScope = true
+			m.appScope = m.width >= twoPaneMin
 			m.connSel = 0
 			m.connOff = 0
-			m.setStatus("connections pane enabled (app scope)")
+			if m.appScope {
+				m.setStatus("connections: selected app")
+			} else {
+				m.setStatus("connections")
+			}
 		} else {
 			m.appScope = false
 			m.setStatus("listeners only")
@@ -272,7 +276,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			m.showConns = true
 			m.appScope = true
 			m.focus = paneConnections
-			m.setStatus("inspector (app scope)")
+			m.setStatus("connections: selected app")
 		} else {
 			m.showConns = false
 			m.appScope = false
@@ -303,6 +307,14 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			return m.rdnsCmd()
 		}
 		m.setStatus("remote hostnames off")
+	case "u":
+		m.udp = !m.udp
+		state := "off"
+		if m.udp {
+			state = "on"
+		}
+		m.setStatus("udp: " + state)
+		return m.refreshCmd()
 	case "B":
 		if !nettop.Supported() {
 			return nil

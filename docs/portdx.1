@@ -212,6 +212,17 @@ column shows process age when known. This is per process, not per connection; a
 cyan bullet marks live traffic, a dim circle marks historical-only traffic,
 helpers appear separately, and idle processes are hidden by default.
 .PP
+The selected-listener connections pane excludes sockets that have no listener.
+The status line reports how many client-only processes exist and points at the
+.B O
+outbound and
+.B C
+all-connections views. Press
+.B u
+to toggle UDP sockets at runtime; the header shows
+.B (udp)
+while they are included.
+.PP
 The
 .B \-\-report
 sections are:
