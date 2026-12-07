@@ -24,6 +24,10 @@ type Options struct {
 	Report        bool          // grouped human report
 	ReportTitle   string        // requested ports or "all ports" for the report header
 	WatchInterval time.Duration // non-zero when rendering a watch loop
+	WatchCompact  bool          // fit the watch report to WatchWidth/WatchHeight
+	WatchWidth    int           // terminal width for the compact watch report
+	WatchHeight   int           // terminal height for the compact watch report
+	WatchAge      time.Duration // time since the previous watch render
 	RDNS          bool          // show the HOST column even when no PTR was found
 	Color         bool          // colorize the human-readable table
 }
@@ -36,7 +40,11 @@ func Print(w io.Writer, bindings []model.Binding, opt Options) {
 	case opt.Porcelain:
 		writePorcelain(w, bindings)
 	case opt.Report:
-		writeReport(w, bindings, opt)
+		if opt.WatchCompact {
+			writeWatchReport(w, bindings, opt)
+		} else {
+			writeReport(w, bindings, opt)
+		}
 	case opt.Long:
 		writeLong(w, bindings)
 	default:

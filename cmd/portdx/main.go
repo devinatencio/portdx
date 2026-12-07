@@ -21,6 +21,7 @@ import (
 	"portdx/internal/rdns"
 	"portdx/internal/resolve"
 	"portdx/internal/terminate"
+	"portdx/internal/termsize"
 	"portdx/internal/tui"
 )
 
@@ -187,14 +188,15 @@ func inspect(ctx context.Context, opt cli.Options) int {
 
 func inspectOutputOptions(opt cli.Options) output.Options {
 	out := output.Options{
-		Long:        opt.Long,
-		JSON:        opt.JSON,
-		Porcelain:   opt.Porcelain,
-		Connections: opt.Connections,
-		Report:      opt.Report,
-		ReportTitle: describePorts(opt),
-		RDNS:        opt.RDNS,
-		Color:       colorEnabled(opt),
+		Long:         opt.Long,
+		JSON:         opt.JSON,
+		Porcelain:    opt.Porcelain,
+		Connections:  opt.Connections,
+		Report:       opt.Report,
+		ReportTitle:  describePorts(opt),
+		WatchCompact: opt.Watch && !opt.Full,
+		RDNS:         opt.RDNS,
+		Color:        colorEnabled(opt),
 	}
 	if opt.Watch {
 		out.WatchInterval = opt.Refresh
@@ -216,14 +218,25 @@ func watchReport(ctx context.Context, opt cli.Options) int {
 	defer stop()
 
 	resolver := rdns.New(rdns.DefaultTimeout)
-	fmt.Fprint(os.Stdout, "\x1b[?25l") // hide cursor
-	defer fmt.Fprint(os.Stdout, "\x1b[?25h")
+	if opt.Full {
+		fmt.Fprint(os.Stdout, "\x1b[?25l") // hide cursor; keep scrollback
+		defer fmt.Fprint(os.Stdout, "\x1b[?25h")
+	} else {
+		fmt.Fprint(os.Stdout, "\x1b[?1049h\x1b[?25l") // alternate screen, hide cursor
+		defer fmt.Fprint(os.Stdout, "\x1b[?25h\x1b[?1049l")
+	}
 
+	var last time.Time
 	for {
-		if err := watchRenderOnce(ctx, opt, resolver); err != nil {
+		age := time.Duration(0)
+		if !last.IsZero() {
+			age = time.Since(last)
+		}
+		if err := watchRenderOnce(ctx, opt, resolver, age); err != nil {
 			fmt.Fprintf(os.Stderr, "portdx: %v\n", err)
 			return 2
 		}
+		last = time.Now()
 		select {
 		case <-ctx.Done():
 			return 0
@@ -232,7 +245,7 @@ func watchReport(ctx context.Context, opt cli.Options) int {
 	}
 }
 
-func watchRenderOnce(ctx context.Context, opt cli.Options, resolver *rdns.Resolver) error {
+func watchRenderOnce(ctx context.Context, opt cli.Options, resolver *rdns.Resolver, age time.Duration) error {
 	bindings, err := resolve.Bindings(ctx, backendOptions(opt))
 	if err != nil {
 		return err
@@ -241,8 +254,18 @@ func watchRenderOnce(ctx context.Context, opt cli.Options, resolver *rdns.Resolv
 	if opt.RDNS && opt.Connections {
 		enrichRemoteHosts(ctx, resolver, shown)
 	}
-	fmt.Fprint(os.Stdout, "\x1b[2J\x1b[H")
-	output.Print(os.Stdout, shown, inspectOutputOptions(opt))
+	out := inspectOutputOptions(opt)
+	out.WatchAge = age
+	if out.WatchCompact {
+		if width, height, ok := termsize.Size(os.Stdout); ok {
+			out.WatchWidth = width
+			out.WatchHeight = height
+		} else {
+			out.WatchCompact = false
+		}
+	}
+	fmt.Fprint(os.Stdout, "\x1b[H\x1b[2J")
+	output.Print(os.Stdout, shown, out)
 	return nil
 }
 

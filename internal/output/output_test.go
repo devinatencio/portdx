@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"portdx/internal/model"
 )
@@ -263,6 +264,139 @@ func TestReportWatchInterval(t *testing.T) {
 	})
 	if !strings.Contains(buf.String(), "watch 1s") {
 		t.Errorf("report missing watch interval:\n%s", buf.String())
+	}
+}
+
+func timeWaitBinding(localPort uint16, remote string) model.Binding {
+	addr, err := netip.ParseAddrPort(remote)
+	if err != nil {
+		panic(err)
+	}
+	return model.Binding{
+		Socket: model.Socket{
+			Proto:  model.TCP,
+			Family: model.V4,
+			Local:  model.Addr{IP: netip.MustParseAddr("0.0.0.0"), Port: localPort},
+			Remote: model.Addr{IP: addr.Addr(), Port: addr.Port()},
+			State:  model.TimeWait,
+		},
+	}
+}
+
+func watchBindings() []model.Binding {
+	bindings := []model.Binding{sampleBinding(), hiddenBinding()}
+	for i := 0; i < 20; i++ {
+		b := connectionBinding()
+		b.Socket.Local.Port = uint16(40000 + i)
+		b.Socket.Remote = model.Addr{IP: netip.MustParseAddr("8.8.8.8"), Port: uint16(1000 + i)}
+		b.Processes = []model.Process{{PID: 100 + i, User: "dev", Cmd: "client"}}
+		bindings = append(bindings, b)
+	}
+	bindings = append(bindings, timeWaitBinding(443, "9.9.9.9:9999"))
+	return bindings
+}
+
+func TestCompactWatchFitsHeight(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, watchBindings(), Options{
+		Report:        true,
+		ReportTitle:   "all ports",
+		WatchInterval: time.Second,
+		WatchCompact:  true,
+		WatchWidth:    100,
+		WatchHeight:   30,
+	})
+	out := buf.String()
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) > 30 {
+		t.Fatalf("compact watch rendered %d lines, want <= 30:\n%s", len(lines), out)
+	}
+	for _, want := range []string{
+		"portdx  all ports  report",
+		"watch 1s",
+		"updated 0s",
+		"ctrl-c stop",
+		"TIME_WAIT",
+		"hidden",
+		"…",
+		"--full",
+		"portdx --tui",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("compact watch missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "9.9.9.9:9999") {
+		t.Errorf("compact watch leaked a TIME_WAIT row:\n%s", out)
+	}
+
+	order := []string{"LISTENERS", "EXTERNAL PEERS", "CONNECTIONS"}
+	last := -1
+	for _, section := range order {
+		i := strings.Index(out, section)
+		if i < 0 {
+			t.Fatalf("compact watch missing section %q:\n%s", section, out)
+		}
+		if i < last {
+			t.Errorf("section %q appears out of order:\n%s", section, out)
+		}
+		last = i
+	}
+}
+
+func TestCompactWatchTinyHeight(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, watchBindings(), Options{
+		Report:        true,
+		WatchInterval: time.Second,
+		WatchCompact:  true,
+		WatchWidth:    100,
+		WatchHeight:   14,
+	})
+	out := buf.String()
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) > 14 {
+		t.Fatalf("compact watch rendered %d lines, want <= 14:\n%s", len(lines), out)
+	}
+	if !strings.Contains(out, "portdx") {
+		t.Errorf("compact watch dropped the header:\n%s", out)
+	}
+}
+
+func TestCompactWatchFitsWidth(t *testing.T) {
+	for _, width := range []int{80, 100} {
+		var buf bytes.Buffer
+		Print(&buf, watchBindings(), Options{
+			Report:        true,
+			ReportTitle:   "all ports",
+			WatchInterval: time.Second,
+			WatchCompact:  true,
+			WatchWidth:    width,
+			WatchHeight:   30,
+		})
+		for _, line := range strings.Split(buf.String(), "\n") {
+			if got := utf8.RuneCountInString(stripANSI(line)); got > width {
+				t.Errorf("width %d: line is %d runes: %q", width, got, line)
+			}
+		}
+	}
+}
+
+func TestCompactWatchColorMatchesPlain(t *testing.T) {
+	var plain, colored bytes.Buffer
+	opt := Options{
+		Report:        true,
+		ReportTitle:   "all ports",
+		WatchInterval: time.Second,
+		WatchCompact:  true,
+		WatchWidth:    100,
+		WatchHeight:   30,
+	}
+	Print(&plain, watchBindings(), opt)
+	opt.Color = true
+	Print(&colored, watchBindings(), opt)
+	if got, want := stripANSI(colored.String()), plain.String(); got != want {
+		t.Errorf("colored compact watch differs from plain\n-- got --\n%s\n-- want --\n%s", got, want)
 	}
 }
 

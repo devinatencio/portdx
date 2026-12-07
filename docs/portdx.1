@@ -58,6 +58,15 @@ Refresh the report continuously. Implies
 .BR \-\-report .
 Requires an interactive terminal. Stop with
 .BR Ctrl+C .
+The watch view is compact and height-aware: it keeps the header and counts
+visible, folds
+.B TIME_WAIT
+sockets into a summary, and caps each section to the terminal height.
+.TP
+.B \-\-full
+With
+.BR \-\-watch ,
+print the complete report instead of the compact dashboard.
 .TP
 .BI \-\-refresh= DURATION
 Set the TUI or watch refresh interval. The default is 1 second for the TUI and

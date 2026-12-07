@@ -121,7 +121,8 @@ Ports accept `3000`, `:3000`, ranges (`8080-8090`), and lists
 | `-l, --long` | detailed output (command, cwd, start time, parent) |
 | `-c, --connections` | show remote peers for established/close_wait/time_wait sockets |
 | `--report` | grouped human report: listeners, connections, and external peers |
-| `--watch` | refresh the report continuously (implies `--report`) |
+| `--watch` | refresh a compact, height-aware report continuously (implies `--report`) |
+| `--full` | with `--watch`, print the full report instead of the compact view |
 | `--rdns` | reverse-DNS lookup for remote peers (cached, opt-in) |
 | `--json` | machine-readable output, schema version 1 |
 | `--porcelain` | owner PIDs only, one per line |
@@ -178,9 +179,13 @@ EXTERNAL PEERS  (4)
   ↗  104.154.127.247:443   https   4 conns   Spotify, Studio by Spotify Labs
 ```
 
-Use `--watch` for a refreshing report. It implies `--report`, requires a
-terminal, and uses `--refresh` for the interval. Press `Ctrl+C` to stop.
-Reverse-DNS results are cached across refreshes.
+Use `--watch` for a refreshing, height-aware dashboard. It implies `--report`,
+requires a terminal, and uses `--refresh` for the interval. The watch view keeps
+the header and counts visible, folds `TIME_WAIT` into a summary, and shows the
+top rows of each section so a busy host cannot push the top off the screen.
+Press `Ctrl+C` to stop. Use `--full` for the complete report, or `--tui` to
+explore every row interactively. Reverse-DNS results are cached across
+refreshes.
 
 ### Scripting
 

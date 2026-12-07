@@ -169,6 +169,25 @@ func TestWatchFlag(t *testing.T) {
 	if !opt.Watch || !opt.Report || !opt.Connections || !opt.All {
 		t.Errorf("Watch=%v Report=%v Connections=%v All=%v, want all true", opt.Watch, opt.Report, opt.Connections, opt.All)
 	}
+	if opt.Full {
+		t.Error("Full = true by default")
+	}
+}
+
+func TestWatchFullFlag(t *testing.T) {
+	opt, err := Parse([]string{"--watch", "--full"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opt.Full {
+		t.Error("Full = false after --full")
+	}
+}
+
+func TestFullRequiresWatch(t *testing.T) {
+	if _, err := Parse([]string{"--full"}); err == nil {
+		t.Fatal("expected an error for --full without --watch")
+	}
 }
 
 func TestWatchRequiresPositiveRefresh(t *testing.T) {

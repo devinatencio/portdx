@@ -92,73 +92,79 @@ func writeReportListeners(w io.Writer, listeners []model.Binding, scopes map[rep
 	}
 
 	for _, b := range listeners {
-		dotRole := roleListen
-		noteRole := roleDim
-		if b.Hidden || b.Hint != "" || b.Shared {
-			dotRole = roleWarning
-			noteRole = roleWarning
-		}
+		writeReportRow(w, reportListenerCells(b, scopes), []int{3, 8, 5, 28, 9, 10, 0}, color)
+	}
+}
 
-		user := "-"
-		userRole := roleDim
-		if len(b.Processes) > 0 {
-			user = b.Processes[0].User
-			if user == "" {
-				user = "-"
-			}
-			userRole = roleDefault
-		} else if b.Hidden {
-			user = b.HiddenUser
-			if user == "" {
-				user = "?"
-			}
-			userRole = roleWarning
-		}
+func reportListenerCells(b model.Binding, scopes map[reportKey]reportScope) []tableCell {
+	dotRole := roleListen
+	noteRole := roleDim
+	if b.Hidden || b.Hint != "" || b.Shared {
+		dotRole = roleWarning
+		noteRole = roleWarning
+	}
 
-		proc := reportProcess(b, 28)
-		procRole := roleDefault
-		if len(b.Processes) == 0 {
-			procRole = roleDim
+	user := "-"
+	userRole := roleDim
+	if len(b.Processes) > 0 {
+		user = b.Processes[0].User
+		if user == "" {
+			user = "-"
 		}
+		userRole = roleDefault
+	} else if b.Hidden {
+		user = b.HiddenUser
+		if user == "" {
+			user = "?"
+		}
+		userRole = roleWarning
+	}
 
-		conns := reportConnCount(b.Conns)
-		connRole := roleDefault
-		if b.Conns == 0 {
-			connRole = roleDim
-		}
+	proc := reportProcess(b, 28)
+	procRole := roleDefault
+	if len(b.Processes) == 0 {
+		procRole = roleDim
+	}
 
-		note := reportListenerNote(b, scopes[reportKey{b.Socket.Proto, b.Socket.Local.Port}])
-		cells := []tableCell{
-			{"  ●", dotRole},
-			{":" + strconv.Itoa(int(b.Socket.Local.Port)), rolePort},
-			{b.Socket.Proto.String(), roleDim},
-			{proc, procRole},
-			{user, userRole},
-			{conns, connRole},
-			{note, noteRole},
-		}
-		writeReportRow(w, cells, []int{3, 8, 5, 28, 9, 10, 0}, color)
+	conns := reportConnCount(b.Conns)
+	connRole := roleDefault
+	if b.Conns == 0 {
+		connRole = roleDim
+	}
+
+	note := reportListenerNote(b, scopes[reportKey{b.Socket.Proto, b.Socket.Local.Port}])
+	return []tableCell{
+		{"  ●", dotRole},
+		{":" + strconv.Itoa(int(b.Socket.Local.Port)), rolePort},
+		{b.Socket.Proto.String(), roleDim},
+		{proc, procRole},
+		{user, userRole},
+		{conns, connRole},
+		{note, noteRole},
 	}
 }
 
 func writeReportConnections(w io.Writer, connections []model.Binding, color bool) {
 	reportSection(w, "CONNECTIONS", len(connections), color)
 	for _, b := range connections {
-		stateRole := stateColorRole(b.Socket.State)
-		proc := reportProcess(b, 24)
-		procRole := roleDefault
-		if len(b.Processes) == 0 {
-			procRole = roleDim
-		}
-		cells := []tableCell{
-			{"  ●", stateRole},
-			{":" + strconv.Itoa(int(b.Socket.Local.Port)), rolePort},
-			{b.Socket.Proto.String(), roleDim},
-			{string(b.Socket.State), stateRole},
-			{b.Socket.Remote.String(), remoteColorRole(b.Socket.Remote)},
-			{proc, procRole},
-		}
-		writeReportRow(w, cells, []int{3, 8, 5, 12, 30, 0}, color)
+		writeReportRow(w, reportConnectionCells(b), []int{3, 8, 5, 12, 30, 0}, color)
+	}
+}
+
+func reportConnectionCells(b model.Binding) []tableCell {
+	stateRole := stateColorRole(b.Socket.State)
+	proc := reportProcess(b, 24)
+	procRole := roleDefault
+	if len(b.Processes) == 0 {
+		procRole = roleDim
+	}
+	return []tableCell{
+		{"  ●", stateRole},
+		{":" + strconv.Itoa(int(b.Socket.Local.Port)), rolePort},
+		{b.Socket.Proto.String(), roleDim},
+		{string(b.Socket.State), stateRole},
+		{b.Socket.Remote.String(), remoteColorRole(b.Socket.Remote)},
+		{proc, procRole},
 	}
 }
 
@@ -172,29 +178,34 @@ func writeReportPeers(w io.Writer, peers []reportPeer, color bool) {
 		}
 	}
 	for _, p := range peers {
-		svc := p.service
-		if svc == "" {
-			svc = "-"
-		}
-		apps := strings.Join(p.apps, ", ")
-		if apps == "" {
-			apps = "-"
-		}
-		cells := []tableCell{
-			{"  ↗", roleExternal},
-			{p.remote.String(), roleExternal},
-			{svc, roleDim},
-			{reportConnCount(p.conns), roleDefault},
-			{apps, roleDefault},
-		}
-		widths := []int{3, 30, 9, 10, 20, 0}
-		if showHost {
-			cells = append(cells, tableCell{shortHost(p.host, 48), roleDim})
-		} else {
-			widths = []int{3, 30, 9, 10, 0}
-		}
+		cells, widths := reportPeerCells(p, showHost)
 		writeReportRow(w, cells, widths, color)
 	}
+}
+
+func reportPeerCells(p reportPeer, showHost bool) ([]tableCell, []int) {
+	svc := p.service
+	if svc == "" {
+		svc = "-"
+	}
+	apps := strings.Join(p.apps, ", ")
+	if apps == "" {
+		apps = "-"
+	}
+	cells := []tableCell{
+		{"  ↗", roleExternal},
+		{p.remote.String(), roleExternal},
+		{svc, roleDim},
+		{reportConnCount(p.conns), roleDefault},
+		{apps, roleDefault},
+	}
+	widths := []int{3, 30, 9, 10, 20, 0}
+	if showHost {
+		cells = append(cells, tableCell{shortHost(p.host, 48), roleDim})
+	} else {
+		widths = []int{3, 30, 9, 10, 0}
+	}
+	return cells, widths
 }
 
 func reportScopes(connections []model.Binding) map[reportKey]reportScope {
@@ -313,6 +324,12 @@ func reportNoun(n int, singular, plural string) string {
 }
 
 func writeReportRow(w io.Writer, cells []tableCell, widths []int, color bool) {
+	fmt.Fprint(w, formatReportRow(cells, widths, color))
+	fmt.Fprintln(w)
+}
+
+func formatReportRow(cells []tableCell, widths []int, color bool) string {
+	var b strings.Builder
 	for i, cell := range cells {
 		text := cell.text
 		if i < len(widths) && widths[i] > 0 {
@@ -321,9 +338,9 @@ func writeReportRow(w io.Writer, cells []tableCell, widths []int, color bool) {
 		if i < len(cells)-1 {
 			text += "  "
 		}
-		fmt.Fprint(w, style(color, cell.role, text))
+		b.WriteString(style(color, cell.role, text))
 	}
-	fmt.Fprintln(w)
+	return b.String()
 }
 
 func truncateReportText(s string, n int) string {

@@ -1,0 +1,320 @@
+package output
+
+import (
+	"fmt"
+	"io"
+	"sort"
+	"strings"
+	"time"
+
+	"portdx/internal/model"
+)
+
+// watchSection is one block in the compact watch dashboard. rows are already
+// formatted; shown is the number of rows that fit in the current viewport.
+type watchSection struct {
+	name  string
+	total int
+	shown int
+	rows  []string
+}
+
+func (s watchSection) lines() int {
+	if s.total == 0 || s.shown == 0 {
+		return 0
+	}
+	n := 1 + s.shown
+	if s.shown < s.total {
+		n++
+	}
+	return n
+}
+
+// writeWatchReport renders the compact, height-aware watch view. It keeps the
+// header visible, hides TIME_WAIT detail, and caps each section so a busy host
+// cannot push the top of the report off the screen.
+func writeWatchReport(w io.Writer, bindings []model.Binding, opt Options) {
+	width := opt.WatchWidth
+	height := opt.WatchHeight
+	if width <= 0 {
+		width = 100
+	}
+	if height <= 0 {
+		height = 40
+	}
+
+	listeners, connections, draining := splitWatchBindings(bindings)
+	scopes := reportScopes(connections)
+	peers := reportExternalPeers(connections)
+
+	sections := []watchSection{
+		{name: "LISTENERS", total: len(listeners), rows: listenerWatchRows(listeners, scopes, width, opt.Color)},
+		{name: "EXTERNAL PEERS", total: len(peers), rows: peerWatchRows(peers, width, opt.Color)},
+		{name: "CONNECTIONS", total: len(connections), rows: connectionWatchRows(connections, width, opt.Color)},
+	}
+	caps := []int{12, 10, 20}
+	for i := range sections {
+		sections[i].shown = min(sections[i].total, caps[i])
+	}
+
+	drainLine := drainSummary(draining)
+	header := []string{
+		watchHeaderLine(opt, width),
+		watchSummaryLine(len(listeners), len(connections), len(draining), len(peers), width, opt),
+		"",
+	}
+	footer := []string{
+		"",
+		watchFooterLine(width, opt.Color),
+	}
+	fixed := len(header) + len(footer)
+
+	usable := height - 1 // leave the cursor on the last row
+	if usable < 5 {
+		usable = height
+	}
+	for watchLineCount(sections, fixed, drainLine != "") > usable && shrinkWatchSections(sections) {
+	}
+	if watchLineCount(sections, fixed, drainLine != "") > usable {
+		drainLine = ""
+	}
+
+	var lines []string
+	lines = append(lines, header...)
+	first := true
+	for _, s := range sections {
+		if s.lines() == 0 {
+			continue
+		}
+		if !first {
+			lines = append(lines, "")
+		}
+		first = false
+		lines = append(lines, watchSectionHeading(s, opt.Color))
+		lines = append(lines, s.rows[:s.shown]...)
+		if s.shown < s.total {
+			lines = append(lines, style(opt.Color, roleDim, fmt.Sprintf("  … %d more", s.total-s.shown)))
+		}
+	}
+	if drainLine != "" {
+		if !first {
+			lines = append(lines, "")
+		}
+		lines = append(lines, style(opt.Color, roleDim, truncateReportText(drainLine, width)))
+	}
+	lines = append(lines, footer...)
+	if len(lines) > usable {
+		lines = lines[:usable]
+	}
+	for _, line := range lines {
+		fmt.Fprintln(w, line)
+	}
+}
+
+func splitWatchBindings(bindings []model.Binding) (listeners, connections, draining []model.Binding) {
+	for _, b := range bindings {
+		switch b.Socket.State {
+		case model.Listen:
+			listeners = append(listeners, b)
+		case model.TimeWait:
+			draining = append(draining, b)
+		default:
+			connections = append(connections, b)
+		}
+	}
+	return listeners, connections, draining
+}
+
+func watchLineCount(sections []watchSection, fixed int, hasDrain bool) int {
+	n := fixed
+	first := true
+	for _, s := range sections {
+		if s.lines() == 0 {
+			continue
+		}
+		if !first {
+			n++
+		}
+		n += s.lines()
+		first = false
+	}
+	if hasDrain {
+		if !first {
+			n++
+		}
+		n++
+	}
+	return n
+}
+
+// shrinkWatchSections removes a row from the largest section first so a tight
+// terminal keeps some listeners, peers, and connections instead of dropping the
+// connection list entirely. Ties prefer raw connections.
+func shrinkWatchSections(sections []watchSection) bool {
+	idx := -1
+	for _, i := range []int{2, 1, 0} {
+		if sections[i].shown == 0 {
+			continue
+		}
+		if idx == -1 || sections[i].shown > sections[idx].shown {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	sections[idx].shown--
+	return true
+}
+
+func watchHeaderLine(opt Options, width int) string {
+	title := opt.ReportTitle
+	if title == "" {
+		title = "all ports"
+	}
+	meta := make([]string, 0, 3)
+	if opt.WatchInterval > 0 {
+		meta = append(meta, "watch "+opt.WatchInterval.String())
+	}
+	meta = append(meta, "updated "+opt.WatchAge.Round(time.Second).String())
+	meta = append(meta, "ctrl-c stop")
+	metaText := strings.Join(meta, "  ·  ")
+	budget := width - len("portdx  ") - len("  report  ·  ") - len(metaText)
+	if budget < 8 {
+		budget = 8
+	}
+	title = truncateReportText(title, budget)
+	return fmt.Sprintf("%s  %s  %s  %s",
+		style(opt.Color, rolePort, "portdx"),
+		style(opt.Color, roleHeader, title),
+		style(opt.Color, roleDim, "report"),
+		style(opt.Color, roleDim, "·  "+metaText))
+}
+
+func watchSummaryLine(listeners, connections, draining, peers, width int, opt Options) string {
+	parts := []string{
+		fmt.Sprintf("%d %s", listeners, reportNoun(listeners, "listener", "listeners")),
+		fmt.Sprintf("%d %s", connections, reportNoun(connections, "connection", "connections")),
+	}
+	if draining > 0 {
+		parts = append(parts, fmt.Sprintf("%d TIME_WAIT hidden", draining))
+	}
+	parts = append(parts, fmt.Sprintf("%d %s", peers, reportNoun(peers, "external peer", "external peers")))
+	return style(opt.Color, roleDim, truncateReportText(strings.Join(parts, " · "), width))
+}
+
+func watchFooterLine(width int, color bool) string {
+	plain := "filter: portdx 443 --connections --watch  ·  full report: --full  ·  explore: portdx --tui"
+	if width < 100 {
+		plain = "filter: portdx 443 --connections --watch  ·  --full / --tui"
+	}
+	return style(color, roleDim, truncateReportText(plain, width))
+}
+
+func watchSectionHeading(s watchSection, color bool) string {
+	count := fmt.Sprintf("%d", s.total)
+	if s.shown < s.total {
+		count = fmt.Sprintf("%d, showing %d", s.total, s.shown)
+	}
+	return style(color, roleHeader, s.name) + "  " + style(color, roleDim, "("+count+")")
+}
+
+func listenerWatchRows(listeners []model.Binding, scopes map[reportKey]reportScope, width int, color bool) []string {
+	procW := 28
+	if width < 110 {
+		procW = 22
+	}
+	noteW := width - (3 + 8 + 5 + procW + 9 + 10 + 12)
+	if noteW < 8 {
+		noteW = 8
+	}
+	widths := []int{3, 8, 5, procW, 9, 10, 0}
+	rows := make([]string, 0, len(listeners))
+	for _, b := range listeners {
+		cells := reportListenerCells(b, scopes)
+		cells[6].text = truncateReportText(cells[6].text, noteW)
+		rows = append(rows, formatReportRow(cells, widths, color))
+	}
+	return rows
+}
+
+func connectionWatchRows(connections []model.Binding, width int, color bool) []string {
+	remoteW := 30
+	if width < 110 {
+		remoteW = 24
+	}
+	procW := width - (3 + 8 + 5 + 12 + remoteW + 10)
+	if procW < 8 {
+		procW = 8
+	}
+	widths := []int{3, 8, 5, 12, remoteW, 0}
+	rows := make([]string, 0, len(connections))
+	for _, b := range connections {
+		cells := reportConnectionCells(b)
+		cells[5].text = truncateReportText(cells[5].text, procW)
+		rows = append(rows, formatReportRow(cells, widths, color))
+	}
+	return rows
+}
+
+func peerWatchRows(peers []reportPeer, width int, color bool) []string {
+	remoteW := 30
+	if width < 110 {
+		remoteW = 24
+	}
+	appsW := width - (3 + remoteW + 9 + 10 + 8)
+	if appsW < 8 {
+		appsW = 8
+	}
+	widths := []int{3, remoteW, 9, 10, 0}
+	rows := make([]string, 0, len(peers))
+	for _, p := range peers {
+		cells, _ := reportPeerCells(p, false)
+		cells[4].text = truncateReportText(cells[4].text, appsW)
+		rows = append(rows, formatReportRow(cells, widths, color))
+	}
+	return rows
+}
+
+func drainSummary(draining []model.Binding) string {
+	if len(draining) == 0 {
+		return ""
+	}
+	counts := make(map[reportKey]int)
+	for _, b := range draining {
+		counts[reportKey{b.Socket.Proto, b.Socket.Local.Port}]++
+	}
+	type portCount struct {
+		key   reportKey
+		count int
+	}
+	list := make([]portCount, 0, len(counts))
+	for key, count := range counts {
+		list = append(list, portCount{key: key, count: count})
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].count != list[j].count {
+			return list[i].count > list[j].count
+		}
+		if list[i].key.port != list[j].key.port {
+			return list[i].key.port < list[j].key.port
+		}
+		return list[i].key.proto < list[j].key.proto
+	})
+
+	parts := make([]string, 0, 3)
+	for i, pc := range list {
+		if i == 3 {
+			break
+		}
+		parts = append(parts, fmt.Sprintf(":%d %d", pc.key.port, pc.count))
+	}
+	line := fmt.Sprintf("TIME_WAIT  %d hidden", len(draining))
+	if len(parts) > 0 {
+		line += "  ·  " + strings.Join(parts, "  ·  ")
+	}
+	if len(list) > 3 {
+		line += fmt.Sprintf("  ·  … %d more ports", len(list)-3)
+	}
+	return line
+}

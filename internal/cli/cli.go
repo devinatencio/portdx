@@ -33,6 +33,7 @@ type Options struct {
 	Connections bool
 	Report      bool
 	Watch       bool
+	Full        bool
 	RDNS        bool
 	JSON        bool
 	Porcelain   bool
@@ -92,6 +93,8 @@ func Parse(args []string) (Options, error) {
 				opt.Report = true
 			case "watch":
 				opt.Watch = true
+			case "full":
+				opt.Full = true
 			case "rdns", "reverse-dns":
 				opt.RDNS = true
 			case "json":
@@ -227,6 +230,9 @@ func Parse(args []string) (Options, error) {
 	if opt.Report {
 		opt.Connections = true
 	}
+	if opt.Full && !opt.Watch {
+		return opt, fmt.Errorf("--full requires --watch")
+	}
 	if opt.Watch && opt.Refresh <= 0 {
 		return opt, fmt.Errorf("--watch requires a positive --refresh interval")
 	}
@@ -343,6 +349,7 @@ Flags:
   -c, --connections   include established connections
       --report        grouped report: listeners, connections, peers
       --watch         refresh the report continuously (implies --report)
+      --full          with --watch, print the full report (no compact view)
       --refresh=1s    TUI/watch refresh interval (0 disables TUI)
       --rdns          reverse-DNS lookup for remote peers
       --json          machine-readable output (schema version 1)
