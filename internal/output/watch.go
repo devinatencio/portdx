@@ -47,36 +47,56 @@ func writeWatchReport(w io.Writer, bindings []model.Binding, opt Options) {
 	scopes := reportScopes(connections)
 	peers := reportExternalPeers(connections)
 
+	// Build at most one terminal-height worth of rows per section. Everything
+	// visible gets rendered; the fitter only trims when the totals exceed the
+	// screen.
+	rowCap := height
 	sections := []watchSection{
-		{name: "LISTENERS", total: len(listeners), rows: listenerWatchRows(listeners, scopes, width, opt.Color)},
-		{name: "EXTERNAL PEERS", total: len(peers), rows: peerWatchRows(peers, width, opt.Color)},
-		{name: "CONNECTIONS", total: len(connections), rows: connectionWatchRows(connections, width, opt.Color)},
+		{name: "LISTENERS", total: len(listeners), rows: listenerWatchRows(limitSlice(listeners, rowCap), scopes, width, opt.Color)},
+		{name: "EXTERNAL PEERS", total: len(peers), rows: peerWatchRows(limitSlice(peers, rowCap), width, opt.Color)},
+		{name: "CONNECTIONS", total: len(connections), rows: connectionWatchRows(limitSlice(connections, rowCap), width, opt.Color)},
 	}
-	caps := []int{12, 10, 20}
 	for i := range sections {
-		sections[i].shown = min(sections[i].total, caps[i])
+		sections[i].shown = len(sections[i].rows)
 	}
-
-	drainLine := drainSummary(draining)
-	header := []string{
-		watchHeaderLine(opt, width),
-		watchSummaryLine(len(listeners), len(connections), len(draining), len(peers), width, opt),
-		"",
-	}
-	footer := []string{
-		"",
-		watchFooterLine(width, opt.Color),
-	}
-	fixed := len(header) + len(footer)
 
 	usable := height - 1 // leave the cursor on the last row
 	if usable < 5 {
 		usable = height
 	}
-	for watchLineCount(sections, fixed, drainLine != "") > usable && shrinkWatchSections(sections) {
+	fixed := 5 // title, summary, blank, blank, footer
+
+	for watchLineCount(sections, fixed, false) > usable && shrinkWatchSections(sections) {
 	}
-	if watchLineCount(sections, fixed, drainLine != "") > usable {
-		drainLine = ""
+
+	// If there is room after the active sections, promote TIME_WAIT from a
+	// one-line summary into a real section. Otherwise keep the summary.
+	drainRows := connectionWatchRows(limitSlice(draining, rowCap), width, opt.Color)
+	drainLine := ""
+	timeWaitShown := false
+	if len(draining) > 0 {
+		spare := usable - watchLineCount(sections, fixed, false)
+		for k := min(len(draining), spare); k >= 1; k-- {
+			trial := watchSection{name: "TIME_WAIT", total: len(draining), rows: drainRows, shown: k}
+			if watchLineCount(append(sections, trial), fixed, false) <= usable {
+				sections = append(sections, trial)
+				timeWaitShown = true
+				break
+			}
+		}
+		if !timeWaitShown && spare >= 2 {
+			drainLine = drainSummary(draining)
+		}
+	}
+
+	header := []string{
+		watchHeaderLine(opt, width),
+		watchSummaryLine(len(listeners), len(connections), len(draining), len(peers), !timeWaitShown, width, opt),
+		"",
+	}
+	footer := []string{
+		"",
+		watchFooterLine(width, opt.Color),
 	}
 
 	var lines []string
@@ -123,6 +143,16 @@ func splitWatchBindings(bindings []model.Binding) (listeners, connections, drain
 		}
 	}
 	return listeners, connections, draining
+}
+
+func limitSlice[T any](items []T, n int) []T {
+	if n < 0 {
+		n = 0
+	}
+	if len(items) > n {
+		return items[:n]
+	}
+	return items
 }
 
 func watchLineCount(sections []watchSection, fixed int, hasDrain bool) int {
@@ -191,13 +221,17 @@ func watchHeaderLine(opt Options, width int) string {
 		style(opt.Color, roleDim, "·  "+metaText))
 }
 
-func watchSummaryLine(listeners, connections, draining, peers, width int, opt Options) string {
+func watchSummaryLine(listeners, connections, draining, peers int, timeWaitHidden bool, width int, opt Options) string {
 	parts := []string{
 		fmt.Sprintf("%d %s", listeners, reportNoun(listeners, "listener", "listeners")),
 		fmt.Sprintf("%d %s", connections, reportNoun(connections, "connection", "connections")),
 	}
 	if draining > 0 {
-		parts = append(parts, fmt.Sprintf("%d TIME_WAIT hidden", draining))
+		label := "TIME_WAIT"
+		if timeWaitHidden {
+			label += " hidden"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s", draining, label))
 	}
 	parts = append(parts, fmt.Sprintf("%d %s", peers, reportNoun(peers, "external peer", "external peers")))
 	return style(opt.Color, roleDim, truncateReportText(strings.Join(parts, " · "), width))

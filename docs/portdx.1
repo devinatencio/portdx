@@ -59,9 +59,10 @@ Refresh the report continuously. Implies
 Requires an interactive terminal. Stop with
 .BR Ctrl+C .
 The watch view is compact and height-aware: it keeps the header and counts
-visible, folds
+visible, shows every row that fits, folds
 .B TIME_WAIT
-sockets into a summary, and caps each section to the terminal height.
+sockets into a summary only when the screen is full, and caps each section to
+the terminal height.
 .TP
 .B \-\-full
 With

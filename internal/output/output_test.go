@@ -317,7 +317,6 @@ func TestCompactWatchFitsHeight(t *testing.T) {
 		"updated 0s",
 		"ctrl-c stop",
 		"TIME_WAIT",
-		"hidden",
 		"…",
 		"--full",
 		"portdx --tui",
@@ -325,9 +324,6 @@ func TestCompactWatchFitsHeight(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("compact watch missing %q:\n%s", want, out)
 		}
-	}
-	if strings.Contains(out, "9.9.9.9:9999") {
-		t.Errorf("compact watch leaked a TIME_WAIT row:\n%s", out)
 	}
 
 	order := []string{"LISTENERS", "EXTERNAL PEERS", "CONNECTIONS"}
@@ -341,6 +337,63 @@ func TestCompactWatchFitsHeight(t *testing.T) {
 			t.Errorf("section %q appears out of order:\n%s", section, out)
 		}
 		last = i
+	}
+}
+
+func TestCompactWatchShowsEverythingWhenItFits(t *testing.T) {
+	bindings := []model.Binding{
+		sampleBinding(),
+		connectionBinding(),
+		timeWaitBinding(443, "9.9.9.9:9999"),
+	}
+	var buf bytes.Buffer
+	Print(&buf, bindings, Options{
+		Report:        true,
+		ReportTitle:   "all ports",
+		WatchInterval: time.Second,
+		WatchCompact:  true,
+		WatchWidth:    100,
+		WatchHeight:   30,
+	})
+	out := buf.String()
+
+	for _, want := range []string{"9.9.9.9:9999", "TIME_WAIT  (1)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("compact watch missing %q when there was room:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "showing") {
+		t.Errorf("compact watch truncated rows despite free space:\n%s", out)
+	}
+	if strings.Contains(out, "TIME_WAIT hidden") {
+		t.Errorf("compact watch called TIME_WAIT hidden while showing its rows:\n%s", out)
+	}
+}
+
+func TestCompactWatchShowsMoreThanOldCaps(t *testing.T) {
+	bindings := make([]model.Binding, 0, 15)
+	for i := 0; i < 15; i++ {
+		b := sampleBinding()
+		b.Socket.Local.Port = uint16(8000 + i)
+		bindings = append(bindings, b)
+	}
+	var buf bytes.Buffer
+	Print(&buf, bindings, Options{
+		Report:        true,
+		ReportTitle:   "all ports",
+		WatchInterval: time.Second,
+		WatchCompact:  true,
+		WatchWidth:    100,
+		WatchHeight:   60,
+	})
+	out := buf.String()
+	for _, want := range []string{"LISTENERS  (15)", ":8014"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("compact watch missing %q on a tall terminal:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "LISTENERS  (15, showing") {
+		t.Errorf("compact watch capped listeners despite free space:\n%s", out)
 	}
 }
 
