@@ -137,7 +137,8 @@ Ports accept `3000`, `:3000`, ranges (`8080-8090`), and lists
 | `--wait-free` | block until the port has no listener |
 | `--wait-open` | block until a listener appears |
 | `--check` | attempt to bind the port |
-| `--tui` | interactive full-screen view (Linux/macOS) |
+| `-t, --tui` | interactive full-screen view (Linux/macOS) |
+| `-g, --graph` | start the TUI in topology view (implies `--tui`) |
 | `--refresh=1s` | TUI/watch refresh interval (0 disables TUI; `--watch` requires >0) |
 | `--color=WHEN` | `auto` (TTY only), `always`, or `never` |
 | `--no-color` | disable color (same as `--color=never`) |
@@ -215,8 +216,10 @@ Exit codes: `0` found/success, `1` not found/still busy, `2` usage error,
 
 ## Interactive TUI
 
-`portdx --tui` opens a full-screen view on Linux and macOS. It refreshes every
-second; use `--refresh 2s` to change that or `--refresh 0` to refresh manually.
+`portdx -t` / `portdx --tui` opens a full-screen view on Linux and macOS. It
+refreshes every second; use `--refresh 2s` to change that or `--refresh 0` to
+refresh manually. `portdx -g` starts in the process/peer topology view; `T`
+toggles it at any time.
 
 ```text
 portdx  all ports                      12 listener(s)  updated 0s
@@ -249,13 +252,27 @@ processes. `AGE` shows process age when known. This is per process, not per
 connection: app helpers appear as separate rows. On Linux the page and key are
 unavailable.
 
+Press `T`, or start with `-g`, for the **topology view**: apps with listeners
+come first, followed by client-only apps. Each app expands into its listeners
+and remote peers:
+
+```text
+● Firefox                        pid 92766      36 conns
+  ├─ :443     tcp   LISTEN   27 conns   external 18 · LAN 6
+  ├─ → 151.101.1.91:443              ×3     US · Fastly, Inc.
+  └─ → 140.82.112.26:443             ×1     US · GitHub, Inc.
+```
+
+`j/k` scrolls, `T` or `Esc` returns to the table, and `r` refreshes. GeoIP
+country and network owner appear on peer rows when available.
+
 | Key | Action |
 |---|---|
 | `j`/`k`, arrows | move selection |
 | `tab` | switch panes (wide terminals) |
 | `g`/`G` | jump to top/bottom |
 | `/` | filter the active pane by port, command, user, address, peer, or note |
-| `Enter` | toggle full details for the selected row |
+| `Enter` | open the details popup for the selected row |
 | `x`, then `y` | kill the selected listener (confirms first) |
 | `r` | refresh now |
 | `c` | toggle the connections pane |
@@ -264,6 +281,7 @@ unavailable.
 | `D` | toggle reverse-DNS names for remote peers |
 | `u` | toggle UDP sockets (or start with `--udp`) |
 | `B` | per-process bandwidth page (macOS only) |
+| `T` | topology view: apps → listeners → peers |
 | `E` | external endpoint summary (unique IP:port + service) |
 | `z` | zoom the focused pane to full width / split again |
 | `C` | all connections across every listener (toggle) |

@@ -71,6 +71,8 @@ type Model struct {
 	help         bool
 	details      bool
 	detailsOff   int
+	topology     bool
+	topoOff      int
 	confirm      bool
 	loading      bool
 	showConns    bool
@@ -142,6 +144,7 @@ func New(opt Options) *Model {
 		showConns:   opt.Connections,
 		appScope:    opt.Connections,
 		udp:         opt.UDP,
+		topology:    opt.Topology,
 		connSeen:    make(map[string]time.Time),
 		churnByPort: make(map[serviceKey]connChurn),
 		rdnsOn:      opt.RDNS,

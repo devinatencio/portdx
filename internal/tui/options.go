@@ -14,6 +14,7 @@ type Options struct {
 	Color         bool
 	KillTimeout   time.Duration
 	Connections   bool // start in the connections view
+	Topology      bool // start in the process/peer topology view
 	RDNS          bool // start with reverse-DNS names enabled
 	UDP           bool // include UDP sockets
 	ListenerMatch func(uint16) bool

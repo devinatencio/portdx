@@ -190,6 +190,24 @@ func TestFullRequiresWatch(t *testing.T) {
 	}
 }
 
+func TestTUIAndGraphFlags(t *testing.T) {
+	opt, err := Parse([]string{"-t"})
+	if err != nil || !opt.TUI {
+		t.Fatalf("-t: opt=%+v err=%v", opt, err)
+	}
+	opt, err = Parse([]string{"-g"})
+	if err != nil || !opt.Topology || !opt.TUI {
+		t.Fatalf("-g: opt=%+v err=%v", opt, err)
+	}
+	opt, err = Parse([]string{"--graph"})
+	if err != nil || !opt.Topology || !opt.TUI {
+		t.Fatalf("--graph: opt=%+v err=%v", opt, err)
+	}
+	if _, err := Parse([]string{"-g", "--json"}); err == nil {
+		t.Fatal("-g with --json should conflict")
+	}
+}
+
 func TestGeoFlags(t *testing.T) {
 	opt, err := Parse([]string{"--geo"})
 	if err != nil || !opt.Geo {

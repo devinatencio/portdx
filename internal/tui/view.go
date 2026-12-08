@@ -164,6 +164,9 @@ func (m *Model) renderBase(w, h int) string {
 	if m.summary {
 		return m.renderSummary(w, h)
 	}
+	if m.topology {
+		return m.renderTopology(w, h)
+	}
 	if m.twoPane() {
 		if m.zoom {
 			return m.renderTable(w, h)

@@ -131,8 +131,13 @@ Block until a listener appears on the selected port.
 .B \-\-check
 Attempt to bind the selected port and report whether it is available.
 .TP
-.B \-\-tui
+.BR \-t ", " \-\-tui
 Open the full-screen interactive view. Linux and macOS only.
+.TP
+.BR \-g ", " \-\-graph
+Open the TUI in topology view: apps with listeners first, then each app's
+listeners and remote peers. Implies
+.BR \-\-tui .
 .TP
 .BI \-\-color= WHEN
 Color mode:
@@ -224,6 +229,17 @@ Download is shown in cyan and upload in magenta. After three samples, each
 direction gets a ten-sample sparkline scaled to the current window.
 Loopback is excluded. On hosts with bridges, VPNs, or containers, the total can
 include overlapping interfaces; it is not a per-connection rate.
+.PP
+Press
+.B T
+for the topology view, or start with
+.BR \-g .
+Apps that own listeners are listed first, followed by client-only apps. Each
+app expands into its listeners and remote peers; press
+.B T
+or
+.B Esc
+to return to the table.
 .PP
 On macOS, press
 .B B

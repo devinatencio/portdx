@@ -1496,6 +1496,55 @@ func TestClientOnlyHint(t *testing.T) {
 	}
 }
 
+func TestTopologyRender(t *testing.T) {
+	listener := testBinding(443, model.TCP, 100, "haproxy", "root")
+	a := testConnection(50001, "8.8.8.8:443", model.Established, 101, "Firefox", "dev")
+	b := testConnection(50002, "8.8.8.8:443", model.Established, 101, "Firefox", "dev")
+	c := testConnection(50003, "9.9.9.9:443", model.Established, 102, "Firefox", "dev")
+	b.Geo = &model.Geo{Country: "US", Org: "Google LLC"}
+
+	m := testModel(listener, a, b, c)
+	m.width, m.height = 120, 30
+	m.topology = true
+	out := m.View().Content
+
+	for _, want := range []string{
+		"topology", "haproxy", "Firefox",
+		":443", "→", "8.8.8.8:443", "×2", "US · Google LLC",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("topology missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestTopologyToggle(t *testing.T) {
+	m := testModel(testBinding(443, model.TCP, 100, "haproxy", "root"))
+	m.width, m.height = 120, 30
+	m.handleKey(key("T"))
+	if !m.topology {
+		t.Fatal("topology = false after T")
+	}
+	if !strings.Contains(m.View().Content, "topology") {
+		t.Errorf("topology view missing heading:\n%s", m.View().Content)
+	}
+	m.handleKey(key("j"))
+	if m.topoOff != 1 {
+		t.Errorf("topoOff = %d after j, want 1", m.topoOff)
+	}
+	m.handleKey(special(tea.KeyEscape))
+	if m.topology {
+		t.Fatal("topology = true after esc")
+	}
+}
+
+func TestTopologyOption(t *testing.T) {
+	m := New(Options{Topology: true})
+	if !m.topology {
+		t.Fatal("Topology option did not start in topology")
+	}
+}
+
 func TestRefreshPreservesConnectionSelection(t *testing.T) {
 	listener := testBinding(8080, model.TCP, 1, "node server.js", "dev")
 	a := testConnection(50000, "8.8.8.8:443", model.Established, 1, "node server.js", "dev")

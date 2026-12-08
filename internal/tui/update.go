@@ -205,6 +205,10 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.handleSummaryKey(msg)
 	}
 
+	if m.topology {
+		return m.handleTopologyKey(msg)
+	}
+
 	switch key {
 	case "q":
 		return tea.Quit
@@ -324,6 +328,18 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		return m.openBandwidth()
+	case "T":
+		m.topology = !m.topology
+		m.topoOff = 0
+		if m.topology {
+			m.summary = false
+			m.bandwidth = false
+			m.details = false
+			m.help = false
+			m.setStatus("topology")
+		} else {
+			m.setStatus("table")
+		}
 	case "E":
 		if m.summaryBack != nil {
 			m.restoreSummary()
