@@ -45,7 +45,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if b := m.selectedConnBinding(); b != nil {
 			prevConnKey = connectionKey(*b)
 		}
-		firstLoad := m.lastRefresh.IsZero()
 
 		m.bindings = msg.bindings
 		m.rebuildBindings()
@@ -58,9 +57,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.filterListeners()
 			m.restoreSelection(prevListenerKey, prevConnKey)
-			if firstLoad && m.opt.Connections {
-				m.selectBusyListener()
-			}
 		}
 		rdns := m.rdnsCmd()
 		bw := m.bandwidthCmd()

@@ -135,10 +135,6 @@ func New(opt Options) *Model {
 	if opt.KillTimeout <= 0 {
 		opt.KillTimeout = 5 * time.Second
 	}
-	focus := paneListeners
-	if opt.Connections {
-		focus = paneConnections
-	}
 	return &Model{
 		opt:         opt,
 		ctx:         context.Background(),
@@ -147,7 +143,6 @@ func New(opt Options) *Model {
 		height:      24,
 		showConns:   opt.Connections,
 		appScope:    opt.Connections,
-		focus:       focus,
 		udp:         opt.UDP,
 		topology:    opt.Topology,
 		connSeen:    make(map[string]time.Time),
@@ -773,36 +768,6 @@ func (m *Model) connectionsForListener(sel model.Binding) []model.Binding {
 		}
 	}
 	return m.localConnectionsForListener(sel)
-}
-
-// selectBusyListener gives -tc / --tui --connections a useful first screen by
-// selecting a listener that actually has visible connections.
-func (m *Model) selectBusyListener() {
-	if !m.twoPane() {
-		return
-	}
-	if sel := m.selectedListenerBinding(); sel != nil && len(m.connectionsForListener(*sel)) > 0 {
-		return
-	}
-	best, bestScore := -1, 0
-	for i, b := range m.filteredListeners {
-		n := len(m.connectionsForListener(b))
-		if b.Conns > n {
-			n = b.Conns
-		}
-		if n > bestScore {
-			best = i
-			bestScore = n
-		}
-	}
-	if best < 0 || bestScore == 0 {
-		return
-	}
-	m.listenerSel = best
-	m.connSel = 0
-	m.connOff = 0
-	m.filterConnections()
-	m.clampActive()
 }
 
 func (m *Model) localConnectionsForListener(sel model.Binding) []model.Binding {
