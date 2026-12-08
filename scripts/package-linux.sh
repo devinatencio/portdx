@@ -32,6 +32,7 @@ for arch in $ARCHES; do
   CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o "$outdir/portdx" ./cmd/portdx
   cp README.md LICENSE docs/portdx.1 "$outdir/"
+  install -m 0755 scripts/download-geoip.sh "$outdir/portdx-download-geoip"
 
   tar -C "$DIST" -czf "$DIST/portdx_${VERSION}_linux_${arch}.tar.gz" "portdx_${VERSION}_linux_${arch}"
 
@@ -40,6 +41,7 @@ for arch in $ARCHES; do
   rm -rf "$pkg"
   mkdir -p "$pkg/DEBIAN" "$pkg/usr/bin" "$pkg/usr/share/doc/portdx" "$pkg/usr/share/man/man1"
   install -m 0755 "$outdir/portdx" "$pkg/usr/bin/portdx"
+  install -m 0755 "$outdir/portdx-download-geoip" "$pkg/usr/bin/portdx-download-geoip"
   install -m 0644 README.md LICENSE "$pkg/usr/share/doc/portdx/"
   install -m 0644 "$DIST/portdx.1.gz" "$pkg/usr/share/man/man1/portdx.1.gz"
 
@@ -97,6 +99,10 @@ description: |
 contents:
   - src: "$outdir/portdx"
     dst: /usr/bin/portdx
+    file_info:
+      mode: 0755
+  - src: "$outdir/portdx-download-geoip"
+    dst: /usr/bin/portdx-download-geoip
     file_info:
       mode: 0755
   - src: "$ROOT/README.md"

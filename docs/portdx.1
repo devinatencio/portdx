@@ -339,9 +339,11 @@ to disable it. GeoIP data appears in
 table notes, and the TUI details view. DB-IP Lite data is CC BY 4.0;
 see
 .IR https://db-ip.com .
-portdx does not bundle the databases; use
-.I scripts/download-geoip.sh
-or point
+portdx does not bundle the databases. Homebrew and Linux packages install
+.B portdx\-download\-geoip
+for downloading DB-IP Lite data; source checkouts can use
+.IR scripts/download-geoip.sh .
+Alternatively point
 .B \-\-geoip\-dir
 at an existing
 .I /usr/share/GeoIP

@@ -3,6 +3,27 @@
 Find and free TCP/UDP ports — across Linux and macOS — without the
 `lsof | grep | awk | kill` dance.
 
+## Install
+
+macOS:
+
+```sh
+brew install devinatencio/tap/portdx
+```
+
+Optional GeoIP data:
+
+```sh
+portdx-download-geoip
+# or skip the large city database:
+portdx-download-geoip --no-city
+```
+
+Linux: use the `.deb`, `.rpm`, or tarball from
+[Linux packages](#linux-packages), or build from source below.
+
+## Quick start
+
 ```console
 $ portdx 3000
 PORT  PROTO  ADDRESS       STATE   PID    USER  PROCESS                AGE
@@ -14,6 +35,11 @@ Found 1 listener(s) on :3000
 Send SIGTERM? [y/N] y
 Port released.
 
+$ portdx --connections --report
+$ portdx -tc          # TUI: connections pane visible, listeners focused
+$ portdx -to          # TUI: outbound-only connections
+$ portdx -g           # TUI: process → listener → peer topology
+$ portdx --connections --watch
 $ portdx 3000 --json | jq -r '.bindings[0].pid'
 48213
 ```
@@ -44,12 +70,9 @@ Gloss or Bubbles).
 
 ## Homebrew
 
-```sh
-brew install devinatencio/tap/portdx
-```
-
-The tap builds from source from the GitHub tag archive and installs the man
-page. Use `brew install --HEAD devinatencio/tap/portdx` for the latest `main`.
+The tap builds from the GitHub tag archive and installs `portdx`, the man page,
+and `portdx-download-geoip`. Use
+`brew install --HEAD devinatencio/tap/portdx` for the latest `main`.
 
 ## Linux packages
 
@@ -66,6 +89,8 @@ Outputs in `dist/`:
 - `portdx_0.9.25_linux_amd64.tar.gz`, `portdx_0.9.25_linux_arm64.tar.gz`
 - `portdx.1.gz` (man page, also installed by the packages)
 - `checksums.txt`
+
+The packages also install `portdx-download-geoip` for optional GeoIP data.
 
 Install the RPM on AlmaLinux/RHEL/Fedora:
 
@@ -91,12 +116,14 @@ Or use the tarball (works on any Linux distro):
 ```sh
 tar xzf portdx_0.9.25_linux_amd64.tar.gz
 sudo install -m 0755 portdx_0.9.25_linux_amd64/portdx /usr/local/bin/portdx
+sudo install -m 0755 portdx_0.9.25_linux_amd64/portdx-download-geoip /usr/local/bin/portdx-download-geoip
 sudo install -Dm644 portdx_0.9.25_linux_amd64/portdx.1 /usr/local/share/man/man1/portdx.1
 man portdx
 ```
 
-The packages install `/usr/bin/portdx`, `/usr/share/man/man1/portdx.1.gz`,
-the README under `/usr/share/doc/portdx/`, and the MIT license. RPMs are built
+The packages install `/usr/bin/portdx`, `/usr/bin/portdx-download-geoip`,
+`/usr/share/man/man1/portdx.1.gz`, the README under
+`/usr/share/doc/portdx/`, and the MIT license. RPMs are built
 with `nfpm`; Debian packages require `dpkg-deb`. Override `VERSION`, `RELEASE`,
 `MAINTAINER`, `HOMEPAGE`, or `ARCHES` in the environment to change the build.
 
@@ -367,11 +394,18 @@ silently skips enrichment. If DB-IP Lite or GeoLite2 `.mmdb` files are present,
 remote IPs get country, city, and ASN data in `--long`, `--json`, table notes,
 and the TUI details view.
 
-Download the free DB-IP Lite files:
+Download the free DB-IP Lite files from a Homebrew or package install:
+
+```sh
+portdx-download-geoip
+# or skip the large city database:
+portdx-download-geoip --no-city
+```
+
+From a source checkout:
 
 ```sh
 ./scripts/download-geoip.sh
-# or skip the large city database
 ./scripts/download-geoip.sh --no-city
 ```
 
