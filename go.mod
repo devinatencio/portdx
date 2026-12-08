@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	charm.land/bubbletea/v2 v2.2.0
 	github.com/mattn/go-runewidth v0.0.30
+	github.com/oschwald/maxminddb-golang v1.13.1
 )
 
 require (

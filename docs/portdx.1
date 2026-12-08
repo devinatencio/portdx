@@ -158,8 +158,25 @@ or
 on macOS use
 .BR lsof .
 .TP
+.B \-\-geo
+Enable GeoIP when DB-IP Lite or GeoLite2 databases are found. This is the
+default.
+.TP
+.B \-\-no\-geo
+Disable GeoIP for this run.
+.TP
+.BI \-\-geoip\-dir= DIR
+Search
+.I DIR
+for GeoIP databases. Equivalent to
+.BR PORTDX_GEOIP_DIR .
+.TP
+.BI \-\-config= PATH
+Read the JSON configuration from
+.IR PATH .
+.TP
 .B \-\-debug
-Print backend diagnostics to standard error.
+Print backend and GeoIP diagnostics to standard error.
 .TP
 .BR \-h ", " \-\-help
 Show command help.
@@ -266,6 +283,45 @@ Permission denied.
 .TP
 .B 4
 Refused to kill.
+.SH CONFIGURATION
+portdx reads an optional JSON file from
+.I ~/.config/portdx/config.json
+on Linux or
+.I ~/Library/Application Support/portdx/config.json
+on macOS. Override the path with
+.B \-\-config
+or
+.BR PORTDX_CONFIG .
+.PP
+GeoIP is enabled by default but silently disabled when no databases are found.
+The configuration file can point at a directory or at individual files:
+.PP
+.nf
+{
+  "geoip": {
+    "enabled": true,
+    "dir": "~/.local/share/portdx/geoip"
+  }
+}
+.fi
+.PP
+Use
+.B \&"geoip": false
+to disable it. GeoIP data appears in
+.BR \-\-long ,
+.BR \-\-json ,
+table notes, and the TUI details view. DB-IP Lite data is CC BY 4.0;
+see
+.IR https://db-ip.com .
+portdx does not bundle the databases; use
+.I scripts/download-geoip.sh
+or point
+.B \-\-geoip\-dir
+at an existing
+.I /usr/share/GeoIP
+or
+.I /var/lib/GeoIP
+directory.
 .SH ENVIRONMENT
 .TP
 .B NO_COLOR
@@ -277,6 +333,14 @@ is explicitly requested.
 If set to
 .BR dumb ,
 color is disabled.
+.TP
+.B PORTDX_CONFIG
+Path to the JSON configuration file.
+.TP
+.B PORTDX_GEOIP_DIR
+Directory containing GeoIP
+.B .mmdb
+files.
 .SH NOTES
 On Linux, resolving a socket to a PID requires reading
 .I /proc/<pid>/fd

@@ -55,6 +55,10 @@ type Options struct {
 	Timeout     time.Duration
 	Refresh     time.Duration
 	Backend     string
+	ConfigPath  string
+	Geo         bool
+	NoGeo       bool
+	GeoIPDir    string
 }
 
 // Parse parses args. Flags may appear before or after positional ports.
@@ -185,6 +189,28 @@ func Parse(args []string) (Options, error) {
 					value = args[i]
 				}
 				opt.Backend = strings.ToLower(value)
+			case "config":
+				if value == "" {
+					if i+1 >= len(args) {
+						return opt, fmt.Errorf("--config needs a path")
+					}
+					i++
+					value = args[i]
+				}
+				opt.ConfigPath = value
+			case "geo", "geoip":
+				opt.Geo = true
+			case "no-geo", "no-geoip":
+				opt.NoGeo = true
+			case "geoip-dir":
+				if value == "" {
+					if i+1 >= len(args) {
+						return opt, fmt.Errorf("--geoip-dir needs a path")
+					}
+					i++
+					value = args[i]
+				}
+				opt.GeoIPDir = value
 			default:
 				return opt, fmt.Errorf("unknown flag --%s", name)
 			}
@@ -224,6 +250,9 @@ func Parse(args []string) (Options, error) {
 		opt.Ports = append(opt.Ports, ranges...)
 	}
 
+	if opt.Geo && opt.NoGeo {
+		return opt, fmt.Errorf("--geo and --no-geo cannot be combined")
+	}
 	if opt.Watch {
 		opt.Report = true
 	}
@@ -368,6 +397,10 @@ Flags:
       --color=WHEN    color: auto, always, never (default auto)
       --no-color      disable color (CLI and TUI)
       --backend=NAME  netlink or proc (Linux), lsof (macOS)
+      --geo           enable GeoIP when databases are found (default: auto)
+      --no-geo        disable GeoIP
+      --geoip-dir=DIR GeoIP MMDB directory (or PORTDX_GEOIP_DIR)
+      --config=PATH   JSON configuration file
       --debug         print backend diagnostics
   -h, --help          show this help
   -v, --version       show version

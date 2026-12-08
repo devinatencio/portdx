@@ -1038,6 +1038,7 @@ type endpointSummary struct {
 	Remote  model.Addr
 	Host    string
 	Service string
+	Geo     *model.Geo
 	Conns   int
 	Apps    []string
 }
@@ -1139,8 +1140,12 @@ func (m *Model) buildSummary() {
 				Remote:  b.Socket.Remote,
 				Host:    m.cachedHostFor(b.Socket.Remote),
 				Service: serviceName(b.Socket.Remote.Port),
+				Geo:     b.Geo,
 			}
 			byKey[key] = s
+		}
+		if s.Geo == nil {
+			s.Geo = b.Geo
 		}
 		s.Conns++
 		for _, p := range b.Processes {

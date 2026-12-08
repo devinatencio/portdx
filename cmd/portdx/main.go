@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"portdx/internal/cli"
+	"portdx/internal/config"
+	"portdx/internal/geoip"
 	"portdx/internal/model"
 	"portdx/internal/output"
 	"portdx/internal/rdns"
@@ -59,9 +61,21 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "portdx: backend=%s os=%s\n", active, runtime.GOOS)
 	}
 
+	var geo *geoip.Resolver
+	if needsGeo(opt) {
+		geo, err = openGeo(opt)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "portdx: %v\n", err)
+			return 2
+		}
+		if geo != nil {
+			defer geo.Close()
+		}
+	}
+
 	switch {
 	case opt.TUI:
-		return runTUI(ctx, opt)
+		return runTUI(ctx, opt, geo)
 	case opt.Check:
 		return check(ctx, opt)
 	case opt.WaitFree:
@@ -71,13 +85,94 @@ func run(args []string) int {
 	case opt.Kill:
 		return kill(ctx, opt)
 	case opt.Watch:
-		return watchReport(ctx, opt)
+		return watchReport(ctx, opt, geo)
 	default:
-		return inspect(ctx, opt)
+		return inspect(ctx, opt, geo)
 	}
 }
 
-func runTUI(ctx context.Context, opt cli.Options) int {
+func needsGeo(opt cli.Options) bool {
+	if opt.TUI || opt.Watch {
+		return true
+	}
+	if opt.Kill || opt.DryRun || opt.WaitFree || opt.WaitOpen || opt.Check || opt.Quiet || opt.Porcelain {
+		return false
+	}
+	return true
+}
+
+func openGeo(opt cli.Options) (*geoip.Resolver, error) {
+	file, path, err := config.Load(opt.ConfigPath, opt.ConfigPath != "")
+	if err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+
+	enabled := true
+	if file.GeoIP.Enabled != nil {
+		enabled = *file.GeoIP.Enabled
+	}
+	if opt.NoGeo {
+		enabled = false
+	}
+	if opt.Geo {
+		enabled = true
+	}
+
+	if opt.Debug {
+		if path == "" {
+			path = "(default)"
+		}
+		fmt.Fprintf(os.Stderr, "portdx: config=%s\n", path)
+	}
+
+	if !enabled {
+		if opt.Debug {
+			fmt.Fprintln(os.Stderr, "portdx: geoip=disabled")
+		}
+		return nil, nil
+	}
+
+	dir := opt.GeoIPDir
+	if dir == "" {
+		dir = file.GeoIP.Dir
+	}
+	geo, err := geoip.Open(geoip.Config{
+		Dir:     dir,
+		Country: file.GeoIP.Country,
+		City:    file.GeoIP.City,
+		ASN:     file.GeoIP.ASN,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if opt.Debug {
+		if geo == nil {
+			fmt.Fprintln(os.Stderr, "portdx: geoip=none")
+		} else {
+			fmt.Fprintf(os.Stderr, "portdx: geoip=%s\n", geo.Summary())
+			for _, warning := range geo.Warnings {
+				fmt.Fprintf(os.Stderr, "portdx: geoip: %s\n", warning)
+			}
+		}
+	}
+	return geo, nil
+}
+
+func enrichGeo(geo *geoip.Resolver, bindings []model.Binding) {
+	if geo == nil {
+		return
+	}
+	for i := range bindings {
+		if bindings[i].Socket.Remote.Port == 0 {
+			continue
+		}
+		if info, ok := geo.Lookup(bindings[i].Socket.Remote.IP); ok {
+			bindings[i].Geo = &info
+		}
+	}
+}
+
+func runTUI(ctx context.Context, opt cli.Options, geo *geoip.Resolver) int {
 	if !isTTY(os.Stdin) || !isTTY(os.Stdout) {
 		fmt.Fprintln(os.Stderr, "portdx: --tui requires an interactive terminal")
 		return 2
@@ -100,6 +195,7 @@ func runTUI(ctx context.Context, opt cli.Options) int {
 			}
 			out = append(out, b)
 		}
+		enrichGeo(geo, out)
 		return out, nil
 	}
 
@@ -145,7 +241,7 @@ func backendOptions(opt cli.Options) model.Options {
 	return model.Options{UDP: opt.UDP, Backend: opt.Backend}
 }
 
-func inspect(ctx context.Context, opt cli.Options) int {
+func inspect(ctx context.Context, opt cli.Options, geo *geoip.Resolver) int {
 	bindings, err := resolve.Bindings(ctx, backendOptions(opt))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "portdx: %v\n", err)
@@ -159,6 +255,7 @@ func inspect(ctx context.Context, opt cli.Options) int {
 	if opt.RDNS && opt.Connections && !opt.Quiet && !opt.Porcelain {
 		enrichRemoteHosts(ctx, rdns.New(rdns.DefaultTimeout), shown)
 	}
+	enrichGeo(geo, shown)
 	if opt.Quiet {
 		if len(shown) == 0 {
 			return 1
@@ -204,7 +301,7 @@ func inspectOutputOptions(opt cli.Options) output.Options {
 	return out
 }
 
-func watchReport(ctx context.Context, opt cli.Options) int {
+func watchReport(ctx context.Context, opt cli.Options, geo *geoip.Resolver) int {
 	if !isTTY(os.Stdout) {
 		fmt.Fprintln(os.Stderr, "portdx: --watch requires an interactive terminal (use --report for one-shot output)")
 		return 2
@@ -232,7 +329,7 @@ func watchReport(ctx context.Context, opt cli.Options) int {
 		if !last.IsZero() {
 			age = time.Since(last)
 		}
-		if err := watchRenderOnce(ctx, opt, resolver, age); err != nil {
+		if err := watchRenderOnce(ctx, opt, resolver, geo, age); err != nil {
 			fmt.Fprintf(os.Stderr, "portdx: %v\n", err)
 			return 2
 		}
@@ -245,7 +342,7 @@ func watchReport(ctx context.Context, opt cli.Options) int {
 	}
 }
 
-func watchRenderOnce(ctx context.Context, opt cli.Options, resolver *rdns.Resolver, age time.Duration) error {
+func watchRenderOnce(ctx context.Context, opt cli.Options, resolver *rdns.Resolver, geo *geoip.Resolver, age time.Duration) error {
 	bindings, err := resolve.Bindings(ctx, backendOptions(opt))
 	if err != nil {
 		return err
@@ -254,6 +351,7 @@ func watchRenderOnce(ctx context.Context, opt cli.Options, resolver *rdns.Resolv
 	if opt.RDNS && opt.Connections {
 		enrichRemoteHosts(ctx, resolver, shown)
 	}
+	enrichGeo(geo, shown)
 	out := inspectOutputOptions(opt)
 	out.WatchAge = age
 	if out.WatchCompact {

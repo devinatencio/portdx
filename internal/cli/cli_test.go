@@ -190,6 +190,24 @@ func TestFullRequiresWatch(t *testing.T) {
 	}
 }
 
+func TestGeoFlags(t *testing.T) {
+	opt, err := Parse([]string{"--geo"})
+	if err != nil || !opt.Geo {
+		t.Fatalf("--geo: opt=%+v err=%v", opt, err)
+	}
+	opt, err = Parse([]string{"--no-geo"})
+	if err != nil || !opt.NoGeo {
+		t.Fatalf("--no-geo: opt=%+v err=%v", opt, err)
+	}
+	if _, err := Parse([]string{"--geo", "--no-geo"}); err == nil {
+		t.Fatal("--geo and --no-geo should conflict")
+	}
+	opt, err = Parse([]string{"--geoip-dir", "/tmp/geoip", "--config", "cfg.json"})
+	if err != nil || opt.GeoIPDir != "/tmp/geoip" || opt.ConfigPath != "cfg.json" {
+		t.Fatalf("geo paths: opt=%+v err=%v", opt, err)
+	}
+}
+
 func TestWatchRequiresPositiveRefresh(t *testing.T) {
 	if _, err := Parse([]string{"--watch", "--refresh", "0"}); err == nil {
 		t.Fatal("expected an error for --watch with --refresh 0")

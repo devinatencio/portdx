@@ -357,6 +357,12 @@ func writeLong(w io.Writer, bindings []model.Binding) {
 		if b.RemoteHost != "" {
 			fmt.Fprintf(w, "  host      %s\n", b.RemoteHost)
 		}
+		if loc := b.Geo.Location(); loc != "" {
+			fmt.Fprintf(w, "  geo       %s\n", loc)
+		}
+		if network := b.Geo.Network(); network != "" {
+			fmt.Fprintf(w, "  asn       %s\n", network)
+		}
 
 		if len(b.Processes) == 0 {
 			switch {
@@ -444,34 +450,35 @@ type jsonDoc struct {
 }
 
 type jsonBinding struct {
-	Proto        string   `json:"proto"`
-	Family       string   `json:"family"`
-	Local        string   `json:"local"`
-	Remote       string   `json:"remote,omitempty"`
-	RemoteHost   string   `json:"remote_host,omitempty"`
-	State        string   `json:"state"`
-	Inode        uint64   `json:"inode,omitempty"`
-	PID          int      `json:"pid,omitempty"`
-	UID          uint32   `json:"uid,omitempty"`
-	User         string   `json:"user,omitempty"`
-	Name         string   `json:"name,omitempty"`
-	Cmd          string   `json:"cmd,omitempty"`
-	Cwd          string   `json:"cwd,omitempty"`
-	Started      string   `json:"started_at,omitempty"`
-	Age          int64    `json:"age_seconds,omitempty"`
-	Hidden       bool     `json:"hidden,omitempty"`
-	HiddenUser   string   `json:"hidden_user,omitempty"`
-	HiddenDenied bool     `json:"hidden_denied,omitempty"`
-	Shared       bool     `json:"shared,omitempty"`
-	ReusePort    bool     `json:"reuse_port,omitempty"`
-	DualStack    bool     `json:"dual_stack,omitempty"`
-	GroupSize    int      `json:"group_size,omitempty"`
-	PIDs         []int    `json:"pids,omitempty"`
-	Notes        []string `json:"notes,omitempty"`
-	Hint         string   `json:"hint,omitempty"`
-	Active       int      `json:"active_connections,omitempty"`
-	CloseWait    int      `json:"close_wait,omitempty"`
-	TimeWait     int      `json:"time_wait,omitempty"`
+	Proto        string     `json:"proto"`
+	Family       string     `json:"family"`
+	Local        string     `json:"local"`
+	Remote       string     `json:"remote,omitempty"`
+	RemoteHost   string     `json:"remote_host,omitempty"`
+	State        string     `json:"state"`
+	Inode        uint64     `json:"inode,omitempty"`
+	PID          int        `json:"pid,omitempty"`
+	UID          uint32     `json:"uid,omitempty"`
+	User         string     `json:"user,omitempty"`
+	Name         string     `json:"name,omitempty"`
+	Cmd          string     `json:"cmd,omitempty"`
+	Cwd          string     `json:"cwd,omitempty"`
+	Started      string     `json:"started_at,omitempty"`
+	Age          int64      `json:"age_seconds,omitempty"`
+	Hidden       bool       `json:"hidden,omitempty"`
+	HiddenUser   string     `json:"hidden_user,omitempty"`
+	HiddenDenied bool       `json:"hidden_denied,omitempty"`
+	Shared       bool       `json:"shared,omitempty"`
+	ReusePort    bool       `json:"reuse_port,omitempty"`
+	DualStack    bool       `json:"dual_stack,omitempty"`
+	GroupSize    int        `json:"group_size,omitempty"`
+	PIDs         []int      `json:"pids,omitempty"`
+	Notes        []string   `json:"notes,omitempty"`
+	Hint         string     `json:"hint,omitempty"`
+	Geo          *model.Geo `json:"geo,omitempty"`
+	Active       int        `json:"active_connections,omitempty"`
+	CloseWait    int        `json:"close_wait,omitempty"`
+	TimeWait     int        `json:"time_wait,omitempty"`
 }
 
 func writeJSON(w io.Writer, bindings []model.Binding) {
@@ -493,6 +500,7 @@ func writeJSON(w io.Writer, bindings []model.Binding) {
 			GroupSize:    b.GroupSize,
 			Notes:        notesFor(b),
 			Hint:         b.Hint,
+			Geo:          b.Geo,
 			Active:       b.Conns,
 			CloseWait:    b.CloseWait,
 			TimeWait:     b.TimeWait,
@@ -574,6 +582,9 @@ func notesFor(b model.Binding) []string {
 	}
 	if b.TimeWait > 0 {
 		notes = append(notes, fmt.Sprintf("time_wait %d", b.TimeWait))
+	}
+	if note := b.Geo.Short(); note != "" {
+		notes = append(notes, note)
 	}
 	return notes
 }

@@ -537,6 +537,41 @@ func TestReportColorMatchesPlain(t *testing.T) {
 	}
 }
 
+func TestGeoOutput(t *testing.T) {
+	b := connectionBinding()
+	b.Geo = &model.Geo{
+		Country:     "US",
+		CountryName: "United States",
+		Region:      "CA",
+		City:        "San Francisco",
+		ASN:         15169,
+		Org:         "Google LLC",
+	}
+
+	var long bytes.Buffer
+	Print(&long, []model.Binding{b}, Options{Long: true})
+	for _, want := range []string{
+		"geo       US (United States) · CA · San Francisco",
+		"asn       AS15169 Google LLC",
+	} {
+		if !strings.Contains(long.String(), want) {
+			t.Errorf("long output missing %q:\n%s", want, long.String())
+		}
+	}
+
+	var js bytes.Buffer
+	Print(&js, []model.Binding{b}, Options{JSON: true})
+	for _, want := range []string{`"geo"`, `"country": "US"`, `"asn": 15169`, `"org": "Google LLC"`} {
+		if !strings.Contains(js.String(), want) {
+			t.Errorf("JSON output missing %q:\n%s", want, js.String())
+		}
+	}
+
+	if notes := strings.Join(notesFor(b), " · "); !strings.Contains(notes, "US · AS15169") {
+		t.Errorf("notes = %q, want geo note", notes)
+	}
+}
+
 func TestNotesFor(t *testing.T) {
 	b := model.Binding{DualStack: true, ReusePort: true, Shared: true, GroupSize: 4}
 	got := strings.Join(notesFor(b), ", ")

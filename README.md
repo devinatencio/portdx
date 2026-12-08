@@ -37,9 +37,10 @@ go test ./...
 
 Requires Go 1.26+ (Bubble Tea v2).
 
-The core backends and CLI have no third-party dependencies. The interactive TUI
-uses Bubble Tea v2 for input decoding, alternate screen, and terminal restore;
-layout and rendering are local (no Lip Gloss or Bubbles).
+The core socket backends are pure Go. GeoIP is optional and uses a pure-Go
+MMDB reader; the interactive TUI uses Bubble Tea v2 for input decoding,
+alternate screen, and terminal restore. Layout and rendering are local (no Lip
+Gloss or Bubbles).
 
 ## Homebrew
 
@@ -141,7 +142,11 @@ Ports accept `3000`, `:3000`, ranges (`8080-8090`), and lists
 | `--color=WHEN` | `auto` (TTY only), `always`, or `never` |
 | `--no-color` | disable color (same as `--color=never`) |
 | `--backend=NAME` | `netlink` or `proc` (Linux), `lsof` (macOS) |
-| `--debug` | backend diagnostics |
+| `--geo` | enable GeoIP when databases are found (default: auto) |
+| `--no-geo` | disable GeoIP |
+| `--geoip-dir=DIR` | GeoIP MMDB directory (or `PORTDX_GEOIP_DIR`) |
+| `--config=PATH` | JSON configuration file |
+| `--debug` | backend and GeoIP diagnostics |
 
 The table is colorized only when stdout is a terminal. `--color=always` forces
 color for screenshots or CI logs, and `--color=never` (or `--no-color`) turns
@@ -331,6 +336,83 @@ column shows `hostname:port`, while `Enter` details show both the name and the
 address. PTR records are controlled by the remote network and are shown as
 informational, never as trusted identity. Loopback peers are not queried.
 `--rdns` adds a `HOST` column to the CLI table and `remote_host` to JSON.
+
+### GeoIP
+
+GeoIP is optional. If no databases are found, portdx starts normally and
+silently skips enrichment. If DB-IP Lite or GeoLite2 `.mmdb` files are present,
+remote IPs get country, city, and ASN data in `--long`, `--json`, table notes,
+and the TUI details view.
+
+Download the free DB-IP Lite files:
+
+```sh
+./scripts/download-geoip.sh
+# or skip the large city database
+./scripts/download-geoip.sh --no-city
+```
+
+The default directory is:
+
+```text
+Linux:  ~/.local/share/portdx/geoip
+macOS:  ~/Library/Application Support/portdx/geoip
+```
+
+Or point portdx at an existing directory:
+
+```sh
+portdx --connections --geoip-dir /var/lib/GeoIP
+PORTDX_GEOIP_DIR=/var/lib/GeoIP portdx --connections
+```
+
+Configuration file:
+
+```text
+Linux:  ~/.config/portdx/config.json
+macOS:  ~/Library/Application Support/portdx/config.json
+```
+
+```json
+{
+  "geoip": {
+    "enabled": true,
+    "dir": "~/.local/share/portdx/geoip"
+  }
+}
+```
+
+Use `"geoip": false` to disable it, or `"geoip": true` for auto-detection.
+`--no-geo` overrides the config for one run; `--geo` forces it on. If explicit
+paths are needed:
+
+```json
+{
+  "geoip": {
+    "country": "/var/lib/GeoIP/dbip-country-lite-2026-12.mmdb",
+    "city": "/var/lib/GeoIP/dbip-city-lite-2026-12.mmdb",
+    "asn": "/var/lib/GeoIP/dbip-asn-lite-2026-12.mmdb"
+  }
+}
+```
+
+Search paths without a configured directory:
+
+```text
+PORTDX_GEOIP_DIR
+~/.local/share/portdx/geoip
+~/.config/portdx/geoip
+~/Library/Application Support/portdx/geoip
+/opt/homebrew/var/portdx/geoip
+/usr/local/var/portdx/geoip
+/usr/share/portdx/geoip
+/var/lib/portdx/geoip
+/usr/share/GeoIP
+/var/lib/GeoIP
+```
+
+DB-IP Lite is licensed under CC BY 4.0; attribution: https://db-ip.com.
+portdx does not bundle the databases.
 
 Tables show a short `PROCESS` name (`Studio by Spotify Labs`, `rapportd`) instead
 of a full path. In the two-pane inspector, the selected service's complete

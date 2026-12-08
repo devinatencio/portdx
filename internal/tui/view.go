@@ -377,6 +377,20 @@ type tableLayout struct {
 	connections  bool
 }
 
+func notesReserve(width int, show bool) int {
+	if !show {
+		return 0
+	}
+	switch {
+	case width >= 220:
+		return 32
+	case width >= 180:
+		return 24
+	default:
+		return 16
+	}
+}
+
 func layoutFor(width int, connections bool) tableLayout {
 	l := tableLayout{connections: connections}
 
@@ -395,6 +409,7 @@ func layoutFor(width int, connections bool) tableLayout {
 		if l.showAge {
 			fixed += 8
 		}
+		fixed += notesReserve(width, l.showNotes)
 		procMin := 6
 		if width >= 100 {
 			procMin = 12
@@ -425,6 +440,7 @@ func layoutFor(width int, connections bool) tableLayout {
 		if l.showAge {
 			fixed += 8
 		}
+		fixed += notesReserve(width, l.showNotes)
 		procMin := 8
 		if width >= 100 {
 			procMin = 14
@@ -1379,9 +1395,13 @@ func (m *Model) summaryTitle(w int) string {
 
 func (m *Model) summaryColumns(w int) string {
 	hostW := m.summaryHostWidth(w)
-	appW := w - 45
+	geoW := summaryGeoWidth(w)
+	appW := w - 45 - geoW
 	if hostW > 0 {
 		appW -= hostW + 1
+	}
+	if geoW > 0 {
+		appW--
 	}
 	if appW < 6 {
 		appW = 6
@@ -1395,11 +1415,28 @@ func (m *Model) summaryColumns(w int) string {
 	}
 	r.add(roleDefault, " ")
 	addCol(r, roleHeader, "SERVICE", 10)
+	if geoW > 0 {
+		r.add(roleDefault, " ")
+		addCol(r, roleHeader, "GEO", geoW)
+	}
 	r.add(roleDefault, " ")
 	addCol(r, roleHeader, "CONNS", 6)
 	r.add(roleDefault, " ")
 	addCol(r, roleHeader, "APPS", appW)
 	return r.finish(m.style, w)
+}
+
+func summaryGeoWidth(w int) int {
+	switch {
+	case w >= 200:
+		return 16
+	case w >= 160:
+		return 13
+	case w >= 130:
+		return 11
+	default:
+		return 0
+	}
 }
 
 func (m *Model) summaryHostWidth(w int) int {
@@ -1432,10 +1469,14 @@ func (m *Model) summaryRow(i int, s endpointSummary, w int) string {
 	if apps == "" {
 		apps = "-"
 	}
-	appW := w - 45
 	hostW := m.summaryHostWidth(w)
+	geoW := summaryGeoWidth(w)
+	appW := w - 45 - geoW
 	if hostW > 0 {
 		appW -= hostW + 1
+	}
+	if geoW > 0 {
+		appW--
 	}
 	if appW < 6 {
 		appW = 6
@@ -1443,6 +1484,10 @@ func (m *Model) summaryRow(i int, s endpointSummary, w int) string {
 	host := "-"
 	if s.Host != "" {
 		host = s.Host
+	}
+	geo := "-"
+	if note := s.Geo.Short(); note != "" {
+		geo = note
 	}
 
 	r := &row{}
@@ -1455,6 +1500,10 @@ func (m *Model) summaryRow(i int, s endpointSummary, w int) string {
 	}
 	r.add(roleDefault, " ")
 	addCol(r, roleMuted, service, 10)
+	if geoW > 0 {
+		r.add(roleDefault, " ")
+		addCol(r, roleMuted, geo, geoW)
+	}
 	r.add(roleDefault, " ")
 	addCol(r, roleConn, strconv.Itoa(s.Conns), 6)
 	r.add(roleDefault, " ")
@@ -1645,6 +1694,9 @@ func noteText(b model.Binding) string {
 	}
 	if b.TimeWait > 0 {
 		notes = append(notes, fmt.Sprintf("time_wait %d", b.TimeWait))
+	}
+	if note := b.Geo.Short(); note != "" {
+		notes = append(notes, note)
 	}
 	return strings.Join(notes, ", ")
 }

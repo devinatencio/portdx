@@ -139,6 +139,69 @@ func ShortCommand(cmd string) string {
 	return filepath.Base(name)
 }
 
+// Geo is optional geographic and network-owner information for a remote IP.
+type Geo struct {
+	Country     string  `json:"country,omitempty"`
+	CountryName string  `json:"country_name,omitempty"`
+	Region      string  `json:"region,omitempty"`
+	City        string  `json:"city,omitempty"`
+	ASN         uint    `json:"asn,omitempty"`
+	Org         string  `json:"org,omitempty"`
+	Latitude    float64 `json:"latitude,omitempty"`
+	Longitude   float64 `json:"longitude,omitempty"`
+}
+
+// Location returns "US (United States) · CA · San Francisco" style data.
+func (g *Geo) Location() string {
+	if g == nil {
+		return ""
+	}
+	parts := make([]string, 0, 3)
+	if g.Country != "" {
+		country := g.Country
+		if g.CountryName != "" {
+			country += " (" + g.CountryName + ")"
+		}
+		parts = append(parts, country)
+	} else if g.CountryName != "" {
+		parts = append(parts, g.CountryName)
+	}
+	if g.Region != "" {
+		parts = append(parts, g.Region)
+	}
+	if g.City != "" {
+		parts = append(parts, g.City)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// Network returns "AS15169 Google LLC" style data.
+func (g *Geo) Network() string {
+	if g == nil || g.ASN == 0 {
+		return ""
+	}
+	network := fmt.Sprintf("AS%d", g.ASN)
+	if g.Org != "" {
+		network += " " + g.Org
+	}
+	return network
+}
+
+// Short returns a compact country + ASN note.
+func (g *Geo) Short() string {
+	if g == nil {
+		return ""
+	}
+	parts := make([]string, 0, 2)
+	if g.Country != "" {
+		parts = append(parts, g.Country)
+	}
+	if g.ASN != 0 {
+		parts = append(parts, fmt.Sprintf("AS%d", g.ASN))
+	}
+	return strings.Join(parts, " · ")
+}
+
 // Binding joins a socket to the processes that own it. Processes is empty
 // when the socket has no owner (for example TIME_WAIT) or when ownership is
 // hidden by permissions (Hidden is set).
@@ -154,6 +217,9 @@ type Binding struct {
 	// RemoteHost is an optional reverse-DNS name for Socket.Remote, filled in
 	// only when reverse lookup was requested.
 	RemoteHost string
+	// Geo is optional GeoIP data for Socket.Remote, filled in only when a
+	// GeoIP database is configured and found.
+	Geo *Geo
 	// HiddenUser is the socket's owning user when the PID is hidden from us.
 	HiddenUser string
 	// HiddenDenied is set when the owner is another user and we could not read
