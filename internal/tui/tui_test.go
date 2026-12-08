@@ -1565,6 +1565,41 @@ func TestTopologyOption(t *testing.T) {
 	}
 }
 
+func TestInspectorShowsGeoColumn(t *testing.T) {
+	listener := testBinding(7768, model.TCP, 1, "Spotify", "dev")
+	conn := testConnection(53919, "34.158.255.62:4070", model.Established, 2, "Spotify", "dev")
+	conn.Geo = &model.Geo{Country: "US", Org: "Google LLC"}
+
+	m := New(Options{Title: "all", Connections: true, GeoIP: true})
+	m.width, m.height = 200, 30
+	m.bindings = []model.Binding{listener, conn}
+	m.rebuildBindings()
+	m.applyFilter()
+
+	out := m.View().Content
+	for _, want := range []string{"GEO", "US · Google LLC"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("inspector missing %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestInspectorHidesGeoColumnWithoutDatabases(t *testing.T) {
+	listener := testBinding(7768, model.TCP, 1, "Spotify", "dev")
+	conn := testConnection(53919, "34.158.255.62:4070", model.Established, 2, "Spotify", "dev")
+	conn.Geo = &model.Geo{Country: "US", Org: "Google LLC"}
+
+	m := New(Options{Title: "all", Connections: true})
+	m.width, m.height = 200, 30
+	m.bindings = []model.Binding{listener, conn}
+	m.rebuildBindings()
+	m.applyFilter()
+
+	if strings.Contains(m.View().Content, "GEO") {
+		t.Errorf("inspector showed GEO without GeoIP:\n%s", m.View().Content)
+	}
+}
+
 func TestConnectionsOptionKeepsListenerFocus(t *testing.T) {
 	m := New(Options{Connections: true})
 	m.width, m.height = 140, 30

@@ -328,7 +328,9 @@ this port” view.
 In app scope the left pane adds an `APP` column next to `CONNS`: `CONNS` is
 connections to that port, `APP` is the app-wide total including helper
 processes. Connections are ordered external → LAN → loopback, with external
-peers cyan, LAN peers yellow, and loopback peers dim.
+peers cyan, LAN peers yellow, and loopback peers dim. When GeoIP databases are
+loaded, the app-scoped inspector adds a `GEO` column between `REMOTE` and
+`STATE`, showing country and network owner (or `-` for private peers).
 
 Press `O` for the **outbound-only view**: client-side sockets with a remote peer
 whose local port has no listener. Accepted/inbound sockets and draining

@@ -1062,10 +1062,14 @@ func (m *Model) rightColumns(w int) string {
 	r := &row{}
 	r.add(roleHeader, "  ")
 	if m.appScope {
-		lw, rw := appWidths(w)
+		lw, rw, gw := m.appWidths(w)
 		addCol(r, roleHeader, "LOCAL", lw)
 		r.add(roleDefault, " ")
 		addCol(r, roleHeader, "REMOTE", rw)
+		if gw > 0 {
+			r.add(roleDefault, " ")
+			addCol(r, roleHeader, "GEO", gw)
+		}
 		r.add(roleDefault, " ")
 		addCol(r, roleHeader, "STATE", 11)
 		r.add(roleDefault, " ")
@@ -1084,8 +1088,28 @@ func (m *Model) rightColumns(w int) string {
 	return r.finish(m.style, w)
 }
 
-func appWidths(w int) (localW, remoteW int) {
+func (m *Model) geoWidth(w int) int {
+	if !m.geoEnabled {
+		return 0
+	}
+	switch {
+	case w >= 110:
+		return 24
+	case w >= 95:
+		return 18
+	case w >= 85:
+		return 14
+	default:
+		return 0
+	}
+}
+
+func (m *Model) appWidths(w int) (localW, remoteW, geoW int) {
 	remaining := w - 22 // marker(2) + separators(3) + state(11) + seen(6)
+	geoW = m.geoWidth(w)
+	if geoW > 0 {
+		remaining -= geoW + 1
+	}
 	if remaining < 20 {
 		remaining = 20
 	}
@@ -1101,7 +1125,7 @@ func appWidths(w int) (localW, remoteW int) {
 			localW = 0
 		}
 	}
-	return localW, remoteW
+	return localW, remoteW, geoW
 }
 
 func (m *Model) leftRow(i int, b model.Binding, w int) string {
@@ -1154,7 +1178,7 @@ func (m *Model) rightRow(i int, b model.Binding, w int) string {
 	r.add(roleDefault, " ")
 
 	if m.appScope {
-		lw, rw := appWidths(w)
+		lw, rw, gw := m.appWidths(w)
 		addCol(r, roleDefault, b.Socket.Local.String(), lw)
 		r.add(roleDefault, " ")
 		remote := "-"
@@ -1162,6 +1186,16 @@ func (m *Model) rightRow(i int, b model.Binding, w int) string {
 			remote = m.remoteDisplay(b.Socket.Remote, rw)
 		}
 		addCol(r, remoteRole(b), remote, rw)
+		if gw > 0 {
+			r.add(roleDefault, " ")
+			geo := "-"
+			if b.Geo != nil {
+				if note := b.Geo.Short(); note != "" {
+					geo = note
+				}
+			}
+			addCol(r, roleTx, geo, gw)
+		}
 		r.add(roleDefault, " ")
 		addCol(r, stateRole(b.Socket.State), string(b.Socket.State), 11)
 		r.add(roleDefault, " ")
