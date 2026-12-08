@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
-VERSION=${VERSION:-0.9.27}
+VERSION=${VERSION:-0.9.28}
 RELEASE=${RELEASE:-1}
 MAINTAINER=${MAINTAINER:-Devin Atencio <devinatencio@users.noreply.github.com>}
 HOMEPAGE=${HOMEPAGE:-https://github.com/devinatencio/portdx}
