@@ -187,7 +187,8 @@ func (g *Geo) Network() string {
 	return network
 }
 
-// Short returns a compact country + ASN note.
+// Short returns a compact country + network-owner note. It falls back to the
+// ASN when the organization name is unavailable.
 func (g *Geo) Short() string {
 	if g == nil {
 		return ""
@@ -196,7 +197,10 @@ func (g *Geo) Short() string {
 	if g.Country != "" {
 		parts = append(parts, g.Country)
 	}
-	if g.ASN != 0 {
+	switch {
+	case g.Org != "":
+		parts = append(parts, g.Org)
+	case g.ASN != 0:
 		parts = append(parts, fmt.Sprintf("AS%d", g.ASN))
 	}
 	return strings.Join(parts, " · ")

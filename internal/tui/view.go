@@ -385,9 +385,9 @@ func notesReserve(width int, show bool) int {
 	case width >= 220:
 		return 32
 	case width >= 180:
-		return 24
+		return 26
 	default:
-		return 16
+		return 18
 	}
 }
 
@@ -1429,11 +1429,11 @@ func (m *Model) summaryColumns(w int) string {
 func summaryGeoWidth(w int) int {
 	switch {
 	case w >= 200:
-		return 16
+		return 22
 	case w >= 160:
-		return 13
+		return 18
 	case w >= 130:
-		return 11
+		return 15
 	default:
 		return 0
 	}

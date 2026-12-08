@@ -567,7 +567,7 @@ func TestGeoOutput(t *testing.T) {
 		}
 	}
 
-	if notes := strings.Join(notesFor(b), " · "); !strings.Contains(notes, "US · AS15169") {
+	if notes := strings.Join(notesFor(b), " · "); !strings.Contains(notes, "US · Google LLC") {
 		t.Errorf("notes = %q, want geo note", notes)
 	}
 }

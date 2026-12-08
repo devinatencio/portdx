@@ -23,6 +23,23 @@ func TestShortCommand(t *testing.T) {
 	}
 }
 
+func TestGeoShort(t *testing.T) {
+	cases := []struct {
+		geo  *Geo
+		want string
+	}{
+		{&Geo{Country: "US", Org: "Google LLC", ASN: 396982}, "US · Google LLC"},
+		{&Geo{Country: "US", ASN: 396982}, "US · AS396982"},
+		{&Geo{Org: "Cloudflare, Inc."}, "Cloudflare, Inc."},
+		{nil, ""},
+	}
+	for _, tc := range cases {
+		if got := tc.geo.Short(); got != tc.want {
+			t.Errorf("Short() = %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func TestProcessDisplayName(t *testing.T) {
 	p := Process{Cmd: "/Applications/Foo.app/Contents/MacOS/Foo --flag"}
 	if got := p.DisplayName(); got != "Foo" {
