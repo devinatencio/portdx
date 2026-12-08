@@ -220,7 +220,8 @@ Exit codes: `0` found/success, `1` not found/still busy, `2` usage error,
 `portdx -t` / `portdx --tui` opens a full-screen view on Linux and macOS. It
 refreshes every second; use `--refresh 2s` to change that or `--refresh 0` to
 refresh manually. `portdx -g` starts in the process/peer topology view; `T`
-toggles it at any time.
+toggles it at any time. Short flags combine: `portdx -tc` opens the TUI with
+the connections pane focused.
 
 ```text
 portdx  all ports                      12 listener(s)  updated 0s

@@ -1565,6 +1565,36 @@ func TestTopologyOption(t *testing.T) {
 	}
 }
 
+func TestConnectionsOptionFocusesConnections(t *testing.T) {
+	m := New(Options{Connections: true})
+	m.width, m.height = 140, 30
+	if m.focus != paneConnections {
+		t.Fatalf("focus = %v, want connections", m.focus)
+	}
+	if m.activePane() != paneConnections {
+		t.Fatalf("active pane = %v, want connections", m.activePane())
+	}
+}
+
+func TestConnectionsOptionSelectsBusyListener(t *testing.T) {
+	empty := testBinding(2432, model.TCP, 1, "Setapp", "dev")
+	busy := testBinding(49374, model.TCP, 2, "opencode", "dev")
+	conn := testConnection(49374, "8.8.8.8:443", model.Established, 2, "opencode", "dev")
+
+	m := New(Options{Title: "all", Connections: true})
+	m.width, m.height = 140, 30
+	m.bindings = []model.Binding{empty, busy, conn}
+	m.rebuildBindings()
+	m.filterListeners()
+	m.listenerSel = 0
+	m.selectBusyListener()
+
+	got := m.selectedListenerBinding()
+	if got == nil || got.Socket.Local.Port != 49374 {
+		t.Fatalf("selected listener = %v, want the busy listener", got)
+	}
+}
+
 func TestRefreshPreservesConnectionSelection(t *testing.T) {
 	listener := testBinding(8080, model.TCP, 1, "node server.js", "dev")
 	a := testConnection(50000, "8.8.8.8:443", model.Established, 1, "node server.js", "dev")

@@ -203,6 +203,10 @@ func TestTUIAndGraphFlags(t *testing.T) {
 	if err != nil || !opt.Topology || !opt.TUI {
 		t.Fatalf("--graph: opt=%+v err=%v", opt, err)
 	}
+	opt, err = Parse([]string{"-tc"})
+	if err != nil || !opt.TUI || !opt.Connections {
+		t.Fatalf("-tc: opt=%+v err=%v", opt, err)
+	}
 	if _, err := Parse([]string{"-g", "--json"}); err == nil {
 		t.Fatal("-g with --json should conflict")
 	}
