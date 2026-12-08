@@ -44,6 +44,31 @@ $ portdx 3000 --json | jq -r '.bindings[0].pid'
 48213
 ```
 
+### Lig autocomplete
+
+portdx ships a [Lig](https://github.com/KevenGoncalves/lig)/Fig spec with all
+options and value suggestions. Homebrew installs it at:
+
+```text
+$(brew --prefix)/share/portdx/lig/portdx.toml
+```
+
+Link it into Lig’s user specs and reload:
+
+```sh
+specs="$(lig specs path | awk -F': ' '/^user specs: /{print $2}')"
+ln -sf "$(brew --prefix)/share/portdx/lig/portdx.toml" "$specs/portdx.toml"
+lig specs clear-cache
+```
+
+Linux packages install the same file at
+`/usr/share/portdx/lig/portdx.toml`. From a source checkout, use
+`completions/portdx.toml`.
+
+Without a spec, Lig falls back to parsing `portdx --help`, which can miss
+options or use a cached help page. `lig complete "portdx --"` shows what Lig
+currently knows.
+
 ## Status
 
 - **Linux:** native backend. Enumerates sockets with netlink `SOCK_DIAG`

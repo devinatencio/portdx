@@ -33,15 +33,17 @@ for arch in $ARCHES; do
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o "$outdir/portdx" ./cmd/portdx
   cp README.md LICENSE docs/portdx.1 "$outdir/"
   install -m 0755 scripts/download-geoip.sh "$outdir/portdx-download-geoip"
+  install -m 0644 completions/portdx.toml "$outdir/portdx-lig.toml"
 
   tar -C "$DIST" -czf "$DIST/portdx_${VERSION}_linux_${arch}.tar.gz" "portdx_${VERSION}_linux_${arch}"
 
   # Debian package
   pkg="$DIST/deb-${arch}"
   rm -rf "$pkg"
-  mkdir -p "$pkg/DEBIAN" "$pkg/usr/bin" "$pkg/usr/share/doc/portdx" "$pkg/usr/share/man/man1"
+  mkdir -p "$pkg/DEBIAN" "$pkg/usr/bin" "$pkg/usr/share/doc/portdx" "$pkg/usr/share/man/man1" "$pkg/usr/share/portdx/lig"
   install -m 0755 "$outdir/portdx" "$pkg/usr/bin/portdx"
   install -m 0755 "$outdir/portdx-download-geoip" "$pkg/usr/bin/portdx-download-geoip"
+  install -m 0644 completions/portdx.toml "$pkg/usr/share/portdx/lig/portdx.toml"
   install -m 0644 README.md LICENSE "$pkg/usr/share/doc/portdx/"
   install -m 0644 "$DIST/portdx.1.gz" "$pkg/usr/share/man/man1/portdx.1.gz"
 
@@ -105,6 +107,10 @@ contents:
     dst: /usr/bin/portdx-download-geoip
     file_info:
       mode: 0755
+  - src: "$ROOT/completions/portdx.toml"
+    dst: /usr/share/portdx/lig/portdx.toml
+    file_info:
+      mode: 0644
   - src: "$ROOT/README.md"
     dst: /usr/share/doc/portdx/README.md
   - src: "$ROOT/LICENSE"

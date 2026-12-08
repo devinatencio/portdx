@@ -1,0 +1,147 @@
+name = "portdx"
+description = "Find the process behind a TCP/UDP port and free it"
+args = { name = "port", isVariadic = true, isOptional = true }
+
+[[options]]
+name = ["-a", "--all"]
+description = "All listening sockets (default with no ports)"
+
+[[options]]
+name = ["-u", "--udp"]
+description = "Include UDP sockets (TCP is the default)"
+
+[[options]]
+name = ["-l", "--long"]
+description = "Detailed output"
+
+[[options]]
+name = ["-c", "--connections"]
+description = "Include established connections"
+
+[[options]]
+name = "--report"
+description = "Grouped report: listeners, connections, peers"
+
+[[options]]
+name = "--watch"
+description = "Refresh the report continuously"
+
+[[options]]
+name = "--full"
+description = "With --watch, print the full report"
+
+[[options]]
+name = "--refresh"
+description = "TUI/watch refresh interval"
+args = { name = "duration", suggestions = ["500ms", "1s", "2s", "5s", "10s"] }
+
+[[options]]
+name = "--rdns"
+description = "Reverse-DNS lookup for remote peers"
+
+[[options]]
+name = "--json"
+description = "Machine-readable JSON output"
+
+[[options]]
+name = "--porcelain"
+description = "Owner PIDs only, one per line"
+
+[[options]]
+name = "--quiet"
+description = "No output; exit code only"
+
+[[options]]
+name = ["-k", "--kill"]
+description = "Terminate the selected listener"
+
+[[options]]
+name = "--force"
+description = "Skip confirmation and system-process refusal"
+
+[[options]]
+name = "--dry-run"
+description = "Show what would be killed, send nothing"
+
+[[options]]
+name = "--tree"
+description = "Signal the whole process group"
+
+[[options]]
+name = "--signal"
+description = "First signal to send"
+args = { name = "signal", suggestions = ["TERM", "KILL", "INT", "HUP", "QUIT"] }
+
+[[options]]
+name = "--timeout"
+description = "Grace period before SIGKILL, or wait timeout"
+args = { name = "duration", suggestions = ["1s", "5s", "10s", "30s", "60s"] }
+
+[[options]]
+name = "--wait-free"
+description = "Wait until the port has no listener"
+
+[[options]]
+name = "--wait-open"
+description = "Wait until a listener appears"
+
+[[options]]
+name = "--check"
+description = "Try to bind the port"
+
+[[options]]
+name = ["-t", "--tui"]
+description = "Open the full-screen TUI"
+
+[[options]]
+name = ["-g", "--graph"]
+description = "Start the TUI in topology view"
+
+[[options]]
+name = ["-o", "--outbound"]
+description = "Start the TUI in outbound-only view"
+
+[[options]]
+name = "--color"
+description = "Color mode"
+requiresSeparator = true
+args = { name = "when", suggestions = ["auto", "always", "never"] }
+
+[[options]]
+name = "--no-color"
+description = "Disable color"
+
+[[options]]
+name = "--backend"
+description = "Socket backend"
+args = { name = "backend", suggestions = ["auto", "netlink", "proc", "lsof"] }
+
+[[options]]
+name = "--geo"
+description = "Enable GeoIP when databases are found"
+
+[[options]]
+name = "--no-geo"
+description = "Disable GeoIP"
+
+[[options]]
+name = "--geoip-dir"
+description = "GeoIP MMDB directory"
+args = { name = "dir", template = "folders" }
+
+[[options]]
+name = "--config"
+description = "JSON configuration file"
+args = { name = "file", template = "filepaths" }
+
+[[options]]
+name = "--debug"
+description = "Backend and GeoIP diagnostics"
+
+[[options]]
+name = ["-h", "--help"]
+description = "Show help"
+
+[[options]]
+name = ["-v", "--version"]
+description = "Show version"
