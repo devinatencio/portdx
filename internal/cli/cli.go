@@ -50,6 +50,7 @@ type Options struct {
 	Check       bool
 	TUI         bool
 	Topology    bool
+	Outbound    bool
 	NoColor     bool
 	ColorMode   string
 	Signal      string
@@ -132,6 +133,8 @@ func Parse(args []string) (Options, error) {
 				opt.TUI = true
 			case "graph", "topology":
 				opt.Topology = true
+			case "outbound", "outbound-only":
+				opt.Outbound = true
 			case "no-color":
 				opt.NoColor = true
 				opt.ColorMode = "never"
@@ -235,6 +238,8 @@ func Parse(args []string) (Options, error) {
 					opt.TUI = true
 				case 'g':
 					opt.Topology = true
+				case 'o':
+					opt.Outbound = true
 				case 'h':
 					opt.Help = true
 				case 'v':
@@ -260,7 +265,7 @@ func Parse(args []string) (Options, error) {
 	if opt.Geo && opt.NoGeo {
 		return opt, fmt.Errorf("--geo and --no-geo cannot be combined")
 	}
-	if opt.Topology {
+	if opt.Topology || opt.Outbound {
 		opt.TUI = true
 	}
 	if opt.Watch {
@@ -405,6 +410,7 @@ Flags:
       --check         attempt to bind the port
   -t, --tui           interactive full-screen view (Linux/macOS)
   -g, --graph         start the TUI in topology view (implies --tui)
+  -o, --outbound      start the TUI in outbound-only view (implies --tui)
       --color=WHEN    color: auto, always, never (default auto)
       --no-color      disable color (CLI and TUI)
       --backend=NAME  netlink or proc (Linux), lsof (macOS)

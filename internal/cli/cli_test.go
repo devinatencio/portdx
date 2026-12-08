@@ -207,6 +207,14 @@ func TestTUIAndGraphFlags(t *testing.T) {
 	if err != nil || !opt.TUI || !opt.Connections {
 		t.Fatalf("-tc: opt=%+v err=%v", opt, err)
 	}
+	opt, err = Parse([]string{"-to"})
+	if err != nil || !opt.TUI || !opt.Outbound {
+		t.Fatalf("-to: opt=%+v err=%v", opt, err)
+	}
+	opt, err = Parse([]string{"-o"})
+	if err != nil || !opt.TUI || !opt.Outbound {
+		t.Fatalf("-o: opt=%+v err=%v", opt, err)
+	}
 	if _, err := Parse([]string{"-g", "--json"}); err == nil {
 		t.Fatal("-g with --json should conflict")
 	}

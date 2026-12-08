@@ -15,6 +15,7 @@ type Options struct {
 	KillTimeout   time.Duration
 	Connections   bool // start in the connections view
 	Topology      bool // start in the process/peer topology view
+	Outbound      bool // start in the outbound-only connection view
 	GeoIP         bool // show the GEO column when GeoIP data is available
 	RDNS          bool // start with reverse-DNS names enabled
 	UDP           bool // include UDP sockets

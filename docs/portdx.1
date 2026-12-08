@@ -139,6 +139,10 @@ Open the TUI in topology view: apps with listeners first, then each app's
 listeners and remote peers. Implies
 .BR \-\-tui .
 .TP
+.BR \-o ", " \-\-outbound
+Open the TUI in outbound-only view. Implies
+.BR \-\-tui .
+.TP
 .BI \-\-color= WHEN
 Color mode:
 .BR auto ,
@@ -201,6 +205,9 @@ Show listeners and connections for port 443.
 .TP
 .B portdx \-tc
 Open the TUI with the connections pane visible.
+.TP
+.B portdx \-to
+Open the TUI in outbound-only view.
 .TP
 .B portdx --report
 Print the grouped report for all sockets.

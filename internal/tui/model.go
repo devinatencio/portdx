@@ -136,25 +136,32 @@ func New(opt Options) *Model {
 	if opt.KillTimeout <= 0 {
 		opt.KillTimeout = 5 * time.Second
 	}
+	focus := paneListeners
+	if opt.Outbound {
+		focus = paneConnections
+	}
 	return &Model{
-		opt:         opt,
-		ctx:         context.Background(),
-		style:       theme{color: opt.Color},
-		width:       80,
-		height:      24,
-		showConns:   opt.Connections,
-		appScope:    opt.Connections,
-		udp:         opt.UDP,
-		topology:    opt.Topology,
-		geoEnabled:  opt.GeoIP,
-		connSeen:    make(map[string]time.Time),
-		churnByPort: make(map[serviceKey]connChurn),
-		rdnsOn:      opt.RDNS,
-		rdns:        rdns.New(rdns.DefaultTimeout),
-		rdnsHosts:   make(map[string]string),
-		rdnsTried:   make(map[string]bool),
-		rdnsPending: make(map[string]bool),
-		netRead:     netrate.Read,
+		opt:          opt,
+		ctx:          context.Background(),
+		style:        theme{color: opt.Color},
+		width:        80,
+		height:       24,
+		showConns:    opt.Connections || opt.Outbound,
+		appScope:     opt.Connections && !opt.Outbound,
+		focus:        focus,
+		allConns:     opt.Outbound,
+		outboundOnly: opt.Outbound,
+		udp:          opt.UDP,
+		topology:     opt.Topology,
+		geoEnabled:   opt.GeoIP,
+		connSeen:     make(map[string]time.Time),
+		churnByPort:  make(map[serviceKey]connChurn),
+		rdnsOn:       opt.RDNS,
+		rdns:         rdns.New(rdns.DefaultTimeout),
+		rdnsHosts:    make(map[string]string),
+		rdnsTried:    make(map[string]bool),
+		rdnsPending:  make(map[string]bool),
+		netRead:      netrate.Read,
 	}
 }
 

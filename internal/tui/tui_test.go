@@ -1565,6 +1565,17 @@ func TestTopologyOption(t *testing.T) {
 	}
 }
 
+func TestOutboundOption(t *testing.T) {
+	m := New(Options{Outbound: true})
+	m.width, m.height = 140, 30
+	if !m.outboundOnly || !m.allConns || !m.showConns {
+		t.Fatalf("outbound=%v allConns=%v showConns=%v, want all true", m.outboundOnly, m.allConns, m.showConns)
+	}
+	if m.activePane() != paneConnections {
+		t.Fatalf("active pane = %v, want connections", m.activePane())
+	}
+}
+
 func TestInspectorShowsGeoColumn(t *testing.T) {
 	listener := testBinding(7768, model.TCP, 1, "Spotify", "dev")
 	conn := testConnection(53919, "34.158.255.62:4070", model.Established, 2, "Spotify", "dev")

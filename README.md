@@ -139,6 +139,7 @@ Ports accept `3000`, `:3000`, ranges (`8080-8090`), and lists
 | `--check` | attempt to bind the port |
 | `-t, --tui` | interactive full-screen view (Linux/macOS) |
 | `-g, --graph` | start the TUI in topology view (implies `--tui`) |
+| `-o, --outbound` | start the TUI in outbound-only view (implies `--tui`) |
 | `--refresh=1s` | TUI/watch refresh interval (0 disables TUI; `--watch` requires >0) |
 | `--color=WHEN` | `auto` (TTY only), `always`, or `never` |
 | `--no-color` | disable color (same as `--color=never`) |
@@ -221,7 +222,7 @@ Exit codes: `0` found/success, `1` not found/still busy, `2` usage error,
 refreshes every second; use `--refresh 2s` to change that or `--refresh 0` to
 refresh manually. `portdx -g` starts in the process/peer topology view; `T`
 toggles it at any time. Short flags combine: `portdx -tc` opens the TUI with
-the connections pane focused.
+the connections pane visible, and `portdx -to` opens the outbound-only view.
 
 ```text
 portdx  all ports                      12 listener(s)  updated 0s

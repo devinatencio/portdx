@@ -206,6 +206,7 @@ func runTUI(ctx context.Context, opt cli.Options, geo *geoip.Resolver) int {
 		KillTimeout:   opt.Timeout,
 		Connections:   opt.Connections,
 		Topology:      opt.Topology,
+		Outbound:      opt.Outbound,
 		GeoIP:         geo != nil,
 		RDNS:          opt.RDNS,
 		UDP:           opt.UDP,
