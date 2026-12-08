@@ -400,13 +400,45 @@ func notesReserve(width int, show bool) int {
 }
 
 func layoutFor(width int, connections bool) tableLayout {
+	return layoutForWidths(width, connections, 0, 0)
+}
+
+func (m *Model) tableLayout(width int, connections bool) tableLayout {
+	if !connections {
+		return layoutFor(width, connections)
+	}
+	local, remote := m.maxAddressWidths()
+	return layoutForWidths(width, connections, local, remote)
+}
+
+func (m *Model) maxAddressWidths() (local, remote int) {
+	for _, b := range m.activeRows() {
+		if w := textWidth(b.Socket.Local.String()); w > local {
+			local = w
+		}
+		if b.Socket.Remote.Port != 0 {
+			if w := textWidth(m.remoteDisplay(b.Socket.Remote, 0)); w > remote {
+				remote = w
+			}
+		}
+	}
+	if local > 47 {
+		local = 47
+	}
+	if remote > 47 {
+		remote = 47
+	}
+	return local, remote
+}
+
+func layoutForWidths(width int, connections bool, maxLocal, maxRemote int) tableLayout {
 	l := tableLayout{connections: connections}
 
 	if connections {
 		// marker(2) + port(6) + proto(5) + state(12) + pid(7) plus
-		// separators. LOCAL and REMOTE get the space left after a minimum
-		// process column, so wide terminals show full IPv6 peers instead of
-		// truncating the port.
+		// separators. LOCAL and REMOTE are sized to the visible data, capped
+		// at the longest IPv6 addr:port, so IPv4 views leave more room for
+		// the process and notes columns.
 		l.showUser = width >= 115
 		l.showAge = width >= 130
 		l.showNotes = width >= 150
@@ -432,9 +464,25 @@ func layoutFor(width int, connections bool) tableLayout {
 		if addrBudget < 36 {
 			addrBudget = 36
 		}
-		l.localWidth = addrBudget / 2
-		l.remoteWidth = addrBudget - l.localWidth
-		l.procWidth = width - fixed - addrBudget
+
+		localW, remoteW := maxLocal, maxRemote
+		if localW <= 0 || remoteW <= 0 {
+			localW = addrBudget / 2
+			remoteW = addrBudget - localW
+		}
+		if total := localW + remoteW; total > addrBudget {
+			localW = addrBudget * localW / total
+			remoteW = addrBudget - localW
+		}
+		if localW < 6 {
+			localW = 6
+		}
+		if remoteW < 6 {
+			remoteW = 6
+		}
+		l.localWidth = localW
+		l.remoteWidth = remoteW
+		l.procWidth = width - fixed - localW - remoteW
 	} else {
 		// marker(2) + port(6) + proto(5) + state(12) + pid(7) + CONNS(6)
 		// plus separators.
@@ -478,7 +526,7 @@ func addCol(r *row, kind role, s string, width int) {
 }
 
 func (m *Model) columnHeader(w int, connections bool) string {
-	l := layoutFor(w, connections)
+	l := m.tableLayout(w, connections)
 
 	r := &row{}
 	r.add(roleHeader, "  ")
@@ -519,7 +567,7 @@ func (m *Model) columnHeader(w int, connections bool) string {
 }
 
 func (m *Model) rowLine(i int, b model.Binding, w int, connections bool) string {
-	l := layoutFor(w, connections)
+	l := m.tableLayout(w, connections)
 
 	marker := " "
 	if i == m.activeSel() {
@@ -1547,7 +1595,7 @@ func (m *Model) renderHelp(w, h int) string {
 		"  g / G         top / bottom",
 		"  /             filter the active pane",
 		"  r             refresh now",
-		"  enter         toggle details",
+		"  enter         open details popup",
 		"  x             kill the selected listener",
 		"  c             toggle the connections pane",
 		"  A             toggle app/port scope (app by default)",
@@ -1558,6 +1606,7 @@ func (m *Model) renderHelp(w, h int) string {
 		"  E / esc       back to summary after a drill-down",
 		"  z             zoom the focused pane / split",
 		"  C             all connections (toggle)",
+		"  T             topology view (apps → listeners → peers)",
 		"  p             pause or resume live refresh",
 		"  q / ctrl-c    quit",
 		"",

@@ -354,6 +354,26 @@ func TestLayout(t *testing.T) {
 	}
 }
 
+func TestLayoutUsesActualAddressWidths(t *testing.T) {
+	m := testModel(
+		testConnection(50001, "8.8.8.8:443", model.Established, 1, "node", "dev"),
+		testConnection(50002, "9.9.9.9:443", model.Established, 1, "node", "dev"),
+	)
+	m.allConns = true
+	m.applyFilter()
+
+	l := m.tableLayout(200, true)
+	if l.localWidth != textWidth("127.0.0.1:50001") {
+		t.Errorf("localWidth = %d, want actual width %d", l.localWidth, textWidth("127.0.0.1:50001"))
+	}
+	if l.remoteWidth != textWidth("8.8.8.8:443") {
+		t.Errorf("remoteWidth = %d, want actual width %d", l.remoteWidth, textWidth("8.8.8.8:443"))
+	}
+	if l.procWidth != 40 {
+		t.Errorf("procWidth = %d, want the 40-column cap", l.procWidth)
+	}
+}
+
 func TestApplyBandwidth(t *testing.T) {
 	m := testModel()
 	now := time.Now()
