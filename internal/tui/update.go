@@ -162,6 +162,24 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		switch key {
 		case "esc", "enter", "q":
 			m.details = false
+			m.detailsOff = 0
+		case "j", "down":
+			m.detailsOff++
+		case "k", "up":
+			if m.detailsOff > 0 {
+				m.detailsOff--
+			}
+		case "g", "home":
+			m.detailsOff = 0
+		case "G", "end":
+			m.detailsOff = 1 << 20
+		case "pgdown":
+			m.detailsOff += max(1, m.height-10)
+		case "pgup":
+			m.detailsOff -= max(1, m.height-10)
+			if m.detailsOff < 0 {
+				m.detailsOff = 0
+			}
 		}
 		return nil
 	}
@@ -353,6 +371,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "enter":
 		if m.selectedBinding() != nil {
 			m.details = true
+			m.detailsOff = 0
 		}
 	case "j", "down":
 		m.move(1)

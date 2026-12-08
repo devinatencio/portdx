@@ -70,6 +70,7 @@ type Model struct {
 	filterMode   bool
 	help         bool
 	details      bool
+	detailsOff   int
 	confirm      bool
 	loading      bool
 	showConns    bool

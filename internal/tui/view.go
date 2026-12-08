@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/mattn/go-runewidth"
@@ -147,6 +148,13 @@ func (m *Model) render() string {
 	if w < 72 || h < 8 {
 		return truncate("terminal too small (need at least 72x8)", w)
 	}
+	if m.details {
+		return m.renderDetailsOverlay(w, h)
+	}
+	return m.renderBase(w, h)
+}
+
+func (m *Model) renderBase(w, h int) string {
 	if m.help {
 		return m.renderHelp(w, h)
 	}
@@ -155,9 +163,6 @@ func (m *Model) render() string {
 	}
 	if m.summary {
 		return m.renderSummary(w, h)
-	}
-	if m.details {
-		return m.renderDetails(w, h)
 	}
 	if m.twoPane() {
 		if m.zoom {
@@ -1581,30 +1586,198 @@ func (m *Model) renderHelp(w, h int) string {
 	return strings.Join(lines, "\n")
 }
 
-func (m *Model) renderDetails(w, h int) string {
-	b := m.selectedBinding()
-	if b == nil {
-		return strings.Join(fitLines([]string{"no row selected", "", "enter or esc to go back"}, w, h), "\n")
+func (m *Model) renderDetailsOverlay(w, h int) string {
+	base := strings.Split(m.renderBase(w, h), "\n")
+	for len(base) < h {
+		base = append(base, "")
+	}
+	if len(base) > h {
+		base = base[:h]
 	}
 
-	var buf bytes.Buffer
+	boxW := w * 3 / 4
+	if boxW > 100 {
+		boxW = 100
+	}
+	if boxW < 60 {
+		boxW = 60
+	}
+	if boxW > w-4 {
+		boxW = w - 4
+	}
+	innerW := boxW - 4
+
+	content := m.detailsContent(innerW)
+	maxRows := h - 8
+	if twoThirds := h*2/3 - 3; twoThirds < maxRows {
+		maxRows = twoThirds
+	}
+	if maxRows < 1 {
+		maxRows = 1
+	}
+	rows := min(len(content), maxRows)
+	maxOff := max(0, len(content)-rows)
+	off := m.detailsOff
+	if off > maxOff {
+		off = maxOff
+	}
+	if off < 0 {
+		off = 0
+	}
+	visible := content[off : off+rows]
+
+	boxH := rows + 3
+	top := (h - boxH) / 2
+	if top < 0 {
+		top = 0
+	}
+	left := (w - boxW) / 2
+	if left < 0 {
+		left = 0
+	}
+
+	title := " Details "
+	fill := boxW - 2 - textWidth(title) - 1
+	if fill < 0 {
+		fill = 0
+	}
+	lines := make([]string, 0, boxH)
+	lines = append(lines,
+		m.style.paint(roleMuted, "┌─")+
+			m.style.paint(roleHeader, title)+
+			m.style.paint(roleMuted, strings.Repeat("─", fill)+"┐"))
+	for _, line := range visible {
+		lines = append(lines,
+			m.style.paint(roleMuted, "│ ")+
+				pad(truncate(line, innerW), innerW)+
+				m.style.paint(roleMuted, " │"))
+	}
+
+	footer := "enter/esc close"
+	if maxOff > 0 {
+		footer = fmt.Sprintf("enter/esc close · j/k scroll · %d-%d of %d", off+1, off+rows, len(content))
+	}
+	lines = append(lines,
+		m.style.paint(roleMuted, "│ ")+
+			m.style.paint(roleMuted, pad(truncate(footer, innerW), innerW))+
+			m.style.paint(roleMuted, " │"))
+	lines = append(lines, m.style.paint(roleMuted, "└"+strings.Repeat("─", boxW-2)+"┘"))
+
+	for i, line := range lines {
+		row := top + i
+		if row < 0 || row >= h {
+			continue
+		}
+		base[row] = overlayStyledLine(base[row], line, left, boxW, w)
+	}
+	return strings.Join(base, "\n")
+}
+
+func (m *Model) detailsContent(innerW int) []string {
+	b := m.selectedBinding()
+	if b == nil {
+		return []string{"no row selected"}
+	}
 	detail := *b
 	if host := m.hostFor(detail.Socket.Remote); host != "" {
 		detail.RemoteHost = host
 	}
+	var buf bytes.Buffer
 	output.Print(&buf, []model.Binding{detail}, output.Options{Long: true})
 
-	lines := []string{"Details", strings.Repeat("─", w), ""}
+	var lines []string
 	for _, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
-		lines = append(lines, wrapLine(line, w)...)
+		lines = append(lines, wrapLine(line, innerW)...)
 	}
-	lines = append(lines, "", "enter or esc to go back")
-	lines = fitLines(lines, w, h)
-	lines[0] = m.style.paint(roleHeader, lines[0])
-	if len(lines) > 1 {
-		lines[1] = m.style.paint(roleMuted, lines[1])
+	if len(lines) == 0 {
+		return []string{"no details"}
 	}
-	return strings.Join(lines, "\n")
+	return lines
+}
+
+func overlayStyledLine(base, popup string, left, width, total int) string {
+	base = padStyled(base, total)
+	return sliceANSI(base, 0, left) + popup + sliceANSI(base, left+width, total)
+}
+
+func padStyled(s string, width int) string {
+	if n := width - styledWidth(s); n > 0 {
+		return s + strings.Repeat(" ", n)
+	}
+	return s
+}
+
+func styledWidth(s string) int {
+	width := 0
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
+			i += 2
+			for i < len(s) && (s[i] < '@' || s[i] > '~') {
+				i++
+			}
+			if i < len(s) {
+				i++
+			}
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		width += runewidth.RuneWidth(r)
+		i += size
+	}
+	return width
+}
+
+// sliceANSI returns the visible columns [start,end) while preserving ANSI
+// styles. It reapplies the style active at the cut and resets at the end.
+func sliceANSI(s string, start, end int) string {
+	if start < 0 {
+		start = 0
+	}
+	if end < start {
+		return ""
+	}
+	var b strings.Builder
+	active := ""
+	activeAtStart := ""
+	col := 0
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
+			j := i + 2
+			for j < len(s) && (s[j] < '@' || s[j] > '~') {
+				j++
+			}
+			if j < len(s) {
+				j++
+			}
+			seq := s[i:j]
+			b.WriteString(seq)
+			if seq == "\x1b[0m" {
+				active = ""
+			} else {
+				active = seq
+			}
+			i = j
+			continue
+		}
+		if col == start {
+			activeAtStart = active
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		rw := runewidth.RuneWidth(r)
+		if col >= start && col+rw <= end {
+			b.WriteString(s[i : i+size])
+		}
+		col += rw
+		i += size
+		if col >= end {
+			break
+		}
+	}
+	out := b.String()
+	if start > 0 && activeAtStart != "" {
+		out = activeAtStart + out
+	}
+	return out + "\x1b[0m"
 }
 
 func wrapLine(s string, w int) []string {

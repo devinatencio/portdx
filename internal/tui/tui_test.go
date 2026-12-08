@@ -195,12 +195,48 @@ func TestDetailsToggle(t *testing.T) {
 	if !m.details {
 		t.Fatal("details = false after enter")
 	}
-	if !strings.Contains(m.View().Content, "Details") {
-		t.Errorf("details view missing heading:\n%s", m.View().Content)
+	out := m.View().Content
+	for _, want := range []string{"Details", "┌", "└", "enter/esc close"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("details popup missing %q:\n%s", want, out)
+		}
 	}
 	m.handleKey(special(tea.KeyEscape))
 	if m.details {
 		t.Fatal("details = true after esc")
+	}
+	if m.detailsOff != 0 {
+		t.Errorf("detailsOff = %d after close, want 0", m.detailsOff)
+	}
+}
+
+func TestDetailsScroll(t *testing.T) {
+	b := testBinding(3000, model.TCP, 1, "node server.js", "dev")
+	b.Processes[0].Cmd = strings.Repeat("x", 2000)
+	m := testModel(b)
+	m.width, m.height = 80, 24
+	m.handleKey(special(tea.KeyEnter))
+
+	out := m.View().Content
+	if !strings.Contains(out, "j/k scroll") {
+		t.Errorf("long details missing scroll hint:\n%s", out)
+	}
+	m.handleKey(key("j"))
+	if m.detailsOff != 1 {
+		t.Errorf("detailsOff = %d after j, want 1", m.detailsOff)
+	}
+	m.handleKey(key("G"))
+	if m.detailsOff < 100 {
+		t.Errorf("detailsOff = %d after G, want large", m.detailsOff)
+	}
+	m.handleKey(key("g"))
+	if m.detailsOff != 0 {
+		t.Errorf("detailsOff = %d after g, want 0", m.detailsOff)
+	}
+	m.handleKey(key("j"))
+	m.handleKey(key("k"))
+	if m.detailsOff != 0 {
+		t.Errorf("detailsOff = %d after j/k, want 0", m.detailsOff)
 	}
 }
 
