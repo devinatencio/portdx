@@ -152,9 +152,10 @@ Ports accept `3000`, `:3000`, ranges (`8080-8090`), and lists
 The table is colorized only when stdout is a terminal. `--color=always` forces
 color for screenshots or CI logs, and `--color=never` (or `--no-color`) turns
 it off. `NO_COLOR` and `TERM=dumb` are respected. JSON, porcelain, and quiet
-output never contain escape sequences. Color is semantic: green `LISTEN`, cyan
-`ESTABLISHED`/external peers, yellow attention (`CLOSE_WAIT`, hidden owners,
-forwarders), dim draining/loopback/secondary fields, and red `CLOSE`/errors.
+output never contain escape sequences. Color is semantic: green `LISTEN`,
+neutral `ESTABLISHED`, cyan external remote peers, yellow attention
+(`CLOSE_WAIT`, LAN, hidden owners, forwarders), dim local ports,
+draining/loopback/secondary fields, and red `CLOSE`/errors.
 
 With `--connections`, listener rows are listed first, then non-listening
 sockets grouped by local port, state, and remote peer. That keeps the CLI view

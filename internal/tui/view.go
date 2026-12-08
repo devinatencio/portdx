@@ -610,13 +610,13 @@ func (m *Model) rowLine(i int, b model.Binding, w int, connections bool) string 
 	addCol(r, roleMuted, b.Socket.Proto.String(), 5)
 	r.add(roleDefault, " ")
 	if connections {
-		addCol(r, roleDefault, b.Socket.Local.String(), l.localWidth)
+		addCol(r, roleMuted, b.Socket.Local.String(), l.localWidth)
 		r.add(roleDefault, " ")
 		remote := "-"
 		if b.Socket.Remote.Port != 0 {
 			remote = m.remoteDisplay(b.Socket.Remote, l.remoteWidth)
 		}
-		addCol(r, roleDefault, remote, l.remoteWidth)
+		addCol(r, remoteRole(b), remote, l.remoteWidth)
 	} else {
 		addCol(r, roleDefault, b.Socket.Local.String(), l.addressWidth)
 	}
@@ -1172,7 +1172,7 @@ func (m *Model) rightRow(i int, b model.Binding, w int) string {
 		if b.Socket.Remote.Port != 0 {
 			remote = m.remoteDisplay(b.Socket.Remote, rw)
 		}
-		addCol(r, roleDefault, remote, rw)
+		addCol(r, remoteRole(b), remote, rw)
 		r.add(roleDefault, " ")
 		addCol(r, stateRole(b.Socket.State), string(b.Socket.State), 11)
 		r.add(roleDefault, " ")
@@ -1877,9 +1877,13 @@ func stateRole(s model.State) role {
 	case model.Listen:
 		return roleListen
 	case model.Established:
-		return roleConn
-	case model.TimeWait:
+		return roleDefault
+	case model.CloseWait, model.Closing, model.LastAck, model.SynSent, model.SynRecv:
 		return roleNote
+	case model.TimeWait:
+		return roleMuted
+	case model.Close:
+		return roleError
 	default:
 		return roleDefault
 	}

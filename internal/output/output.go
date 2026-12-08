@@ -152,7 +152,7 @@ func buildTable(bindings []model.Binding, opt Options) ([]tableCell, [][]tableCe
 			row := []tableCell{
 				{strconv.Itoa(int(b.Socket.Local.Port)), rolePort},
 				{b.Socket.Proto.String(), roleDim},
-				{b.Socket.Local.String(), roleDefault},
+				{b.Socket.Local.String(), roleDim},
 				{remote, remoteColorRole(b.Socket.Remote)},
 			}
 			if showHost {
@@ -285,8 +285,8 @@ func stateColorRole(state model.State) colorRole {
 	case model.Listen:
 		return roleListen
 	case model.Established:
-		return roleEstablished
-	case model.CloseWait, model.Closing, model.LastAck:
+		return roleDefault
+	case model.CloseWait, model.Closing, model.LastAck, model.SynSent, model.SynRecv:
 		return roleWarning
 	case model.TimeWait:
 		return roleDim

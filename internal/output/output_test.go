@@ -147,20 +147,26 @@ func TestColorTableMatchesPlain(t *testing.T) {
 }
 
 func TestColorTableHasSemanticColors(t *testing.T) {
+	external := connectionBinding()
+	external.Socket.Remote = model.Addr{IP: netip.MustParseAddr("8.8.8.8"), Port: 443}
+
 	var buf bytes.Buffer
-	Print(&buf, []model.Binding{sampleBinding(), connectionBinding()}, Options{Connections: true, Color: true})
+	Print(&buf, []model.Binding{sampleBinding(), connectionBinding(), external}, Options{Connections: true, Color: true})
 	out := buf.String()
 
 	for _, want := range []string{
 		"\x1b[1mPORT",            // header
 		"\x1b[1;36m8080",         // port
 		"\x1b[32mLISTEN",         // listening state
-		"\x1b[36mESTABLISHED",    // active state
 		"\x1b[33m10.0.0.5:51234", // LAN peer
+		"\x1b[36m8.8.8.8:443",    // external peer
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("colored table missing %q:\n%q", want, out)
 		}
+	}
+	if strings.Contains(out, "\x1b[36mESTABLISHED") {
+		t.Errorf("ESTABLISHED should be neutral, not cyan:\n%q", out)
 	}
 }
 
