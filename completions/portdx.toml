@@ -3,6 +3,16 @@ description = "Find the process behind a TCP/UDP port and free it"
 args = { name = "port", isVariadic = true, isOptional = true }
 
 [[options]]
+name = "-tc"
+description = "TUI with the connections pane visible"
+priority = 80
+
+[[options]]
+name = "-to"
+description = "TUI with outbound-only connections"
+priority = 80
+
+[[options]]
 name = ["-a", "--all"]
 description = "All listening sockets (default with no ports)"
 

@@ -67,7 +67,9 @@ Linux packages install the same file at
 
 Without a spec, Lig falls back to parsing `portdx --help`, which can miss
 options or use a cached help page. `lig complete "portdx --"` shows what Lig
-currently knows.
+currently knows. The spec also teaches Lig the `-tc` and `-to` shortcuts, so
+typing `portdx -t` suggests both. Lig considers a complete flag finished;
+add a space (`portdx -tc `) to see the options that follow it.
 
 ## Status
 
