@@ -691,9 +691,13 @@ func (m *Model) applyFilter() {
 		m.clampSummary()
 		return
 	}
-	target := m.filterTarget()
+	m.filterListeners()
+	m.filterConnections()
+	m.clampActive()
+}
 
-	if target == paneListeners {
+func (m *Model) filterListeners() {
+	if m.filterTarget() == paneListeners {
 		m.filteredListeners = m.filteredListeners[:0]
 		for _, b := range m.listeners {
 			if m.matchesListener(b) {
@@ -703,7 +707,9 @@ func (m *Model) applyFilter() {
 	} else {
 		m.filteredListeners = append(m.filteredListeners[:0], m.listeners...)
 	}
+}
 
+func (m *Model) filterConnections() {
 	if m.twoPane() {
 		m.filteredConnections = m.connectionsForSelectedListener()
 	} else if m.outboundOnly {
@@ -712,10 +718,34 @@ func (m *Model) applyFilter() {
 		m.filteredConnections = append(m.filteredConnections[:0], m.connections...)
 		sortConnectionsByApp(m.filteredConnections)
 	}
-	if target == paneConnections {
+	if m.filterTarget() == paneConnections {
 		m.filteredConnections = filterBindings(m.filteredConnections, m.matchesConnection)
 	}
+}
 
+// restoreSelection keeps the cursor on the same listener and connection after a
+// refresh changed the underlying row indexes.
+func (m *Model) restoreSelection(prevListener, prevConn string) {
+	if prevListener != "" {
+		for i, b := range m.filteredListeners {
+			if listenerKey(b) == prevListener {
+				m.listenerSel = i
+				break
+			}
+		}
+	}
+	m.clampListenerSel()
+	// The selected listener determines which connections are visible in app
+	// scope, so rebuild the connections pane before restoring its cursor.
+	m.filterConnections()
+	if prevConn != "" {
+		for i, b := range m.filteredConnections {
+			if connectionKey(b) == prevConn {
+				m.connSel = i
+				break
+			}
+		}
+	}
 	m.clampActive()
 }
 
@@ -1269,21 +1299,40 @@ func stateRank(s model.State) int {
 }
 
 func (m *Model) clampActive() {
-	rows := m.activeRows()
-	if len(rows) == 0 {
+	m.clampListenerSel()
+	m.clampConnSel()
+	if len(m.activeRows()) == 0 {
 		m.setActiveSel(0)
 		m.setActiveOff(0)
 		return
 	}
-	sel := m.activeSel()
-	if sel >= len(rows) {
-		sel = len(rows) - 1
-	}
-	if sel < 0 {
-		sel = 0
-	}
-	m.setActiveSel(sel)
 	m.clampActiveOff()
+}
+
+func (m *Model) clampListenerSel() {
+	if len(m.filteredListeners) == 0 {
+		m.listenerSel = 0
+		return
+	}
+	if m.listenerSel >= len(m.filteredListeners) {
+		m.listenerSel = len(m.filteredListeners) - 1
+	}
+	if m.listenerSel < 0 {
+		m.listenerSel = 0
+	}
+}
+
+func (m *Model) clampConnSel() {
+	if len(m.filteredConnections) == 0 {
+		m.connSel = 0
+		return
+	}
+	if m.connSel >= len(m.filteredConnections) {
+		m.connSel = len(m.filteredConnections) - 1
+	}
+	if m.connSel < 0 {
+		m.connSel = 0
+	}
 }
 
 func (m *Model) clampActiveOff() {
@@ -1362,13 +1411,11 @@ func (m *Model) seenFor(b model.Binding) (time.Duration, bool) {
 	return time.Since(t), true
 }
 
+// connectionKey identifies a socket row across refreshes. State is deliberately
+// excluded: a connection moving from ESTABLISHED to CLOSE_WAIT should keep the
+// cursor on the same connection.
 func connectionKey(b model.Binding) string {
-	return fmt.Sprintf("%d|%s|%s|%s",
-		b.Socket.Proto,
-		b.Socket.Local.String(),
-		b.Socket.Remote.String(),
-		b.Socket.State,
-	)
+	return endpointKey(b)
 }
 
 func endpointKey(b model.Binding) string {

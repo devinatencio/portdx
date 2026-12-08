@@ -1460,6 +1460,89 @@ func TestClientOnlyHint(t *testing.T) {
 	}
 }
 
+func TestRefreshPreservesConnectionSelection(t *testing.T) {
+	listener := testBinding(8080, model.TCP, 1, "node server.js", "dev")
+	a := testConnection(50000, "8.8.8.8:443", model.Established, 1, "node server.js", "dev")
+	b := testConnection(50001, "9.9.9.9:443", model.Established, 1, "node server.js", "dev")
+
+	m := testModel(listener, a, b)
+	m.width, m.height = 140, 30
+	m.showConns = true
+	m.appScope = true
+	m.focus = paneConnections
+	m.applyFilter()
+
+	for i, row := range m.filteredConnections {
+		if connectionKey(row) == connectionKey(b) {
+			m.connSel = i
+		}
+	}
+	m.clampActive()
+	if got := m.selectedConnBinding(); got == nil || connectionKey(*got) != connectionKey(b) {
+		t.Fatalf("setup selection = %v, want %s", got, connectionKey(b))
+	}
+
+	// c sorts before a and b, shifting b's visible index.
+	c := testConnection(50002, "1.1.1.1:443", model.Established, 1, "node server.js", "dev")
+	_, _ = m.Update(bindingsMsg{bindings: []model.Binding{listener, a, b, c}})
+
+	got := m.selectedConnBinding()
+	if got == nil || connectionKey(*got) != connectionKey(b) {
+		t.Errorf("selection after refresh = %v, want %s", got, connectionKey(b))
+	}
+}
+
+func TestRefreshKeepsSelectionAcrossStateChange(t *testing.T) {
+	listener := testBinding(8080, model.TCP, 1, "node server.js", "dev")
+	a := testConnection(50000, "8.8.8.8:443", model.Established, 1, "node server.js", "dev")
+	b := testConnection(50001, "9.9.9.9:443", model.Established, 1, "node server.js", "dev")
+
+	m := testModel(listener, a, b)
+	m.width, m.height = 140, 30
+	m.showConns = true
+	m.appScope = true
+	m.focus = paneConnections
+	m.applyFilter()
+
+	for i, row := range m.filteredConnections {
+		if connectionKey(row) == connectionKey(a) {
+			m.connSel = i
+		}
+	}
+	m.clampActive()
+
+	// Changing state reorders the rows but is still the same connection.
+	a.Socket.State = model.CloseWait
+	_, _ = m.Update(bindingsMsg{bindings: []model.Binding{listener, a, b}})
+
+	got := m.selectedConnBinding()
+	if got == nil || connectionKey(*got) != connectionKey(a) {
+		t.Errorf("selection after state change = %v, want %s", got, connectionKey(a))
+	}
+}
+
+func TestRefreshPreservesListenerSelectionWithFilter(t *testing.T) {
+	other := testBinding(1234, model.TCP, 9, "python worker", "dev")
+	one := testBinding(8080, model.TCP, 1, "node one", "dev")
+	two := testBinding(9090, model.TCP, 2, "node two", "dev")
+
+	m := testModel(other, one, two)
+	m.filter = "node"
+	m.applyFilter()
+	m.listenerSel = 0
+	m.clampActive()
+	if got := m.selectedListenerBinding(); got == nil || listenerKey(*got) != listenerKey(one) {
+		t.Fatalf("setup selection = %v, want %s", got, listenerKey(one))
+	}
+
+	_, _ = m.Update(bindingsMsg{bindings: []model.Binding{other, one, two}})
+
+	got := m.selectedListenerBinding()
+	if got == nil || listenerKey(*got) != listenerKey(one) {
+		t.Errorf("selection after refresh = %v, want %s", got, listenerKey(one))
+	}
+}
+
 func TestConnectionsPaneScopeLabel(t *testing.T) {
 	listener := testBinding(8080, model.TCP, 1, "node server.js", "dev")
 	conn := testConnection(8080, "10.0.0.5:51234", model.Established, 1, "node server.js", "dev")

@@ -48,30 +48,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		m.bindings = msg.bindings
 		m.rebuildBindings()
-		if prevListenerKey != "" {
-			for i, b := range m.listeners {
-				if listenerKey(b) == prevListenerKey {
-					m.listenerSel = i
-					break
-				}
-			}
-		}
-		if prevConnKey != "" {
-			for i, b := range m.connections {
-				if connectionKey(b) == prevConnKey {
-					m.connSel = i
-					break
-				}
-			}
-		}
-
 		m.trackConnections()
 		m.lastRefresh = time.Now()
 		m.sampleNetwork()
 		if m.summary {
 			m.buildSummary()
+			m.applyFilter()
+		} else {
+			m.filterListeners()
+			m.restoreSelection(prevListenerKey, prevConnKey)
 		}
-		m.applyFilter()
 		rdns := m.rdnsCmd()
 		bw := m.bandwidthCmd()
 		if rdns != nil && bw != nil {
