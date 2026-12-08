@@ -416,8 +416,80 @@ func TestCompactWatchTinyHeight(t *testing.T) {
 	}
 }
 
+func TestCompactWatchTwoColumn(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, watchBindings(), Options{
+		Report:        true,
+		ReportTitle:   "all ports",
+		WatchInterval: time.Second,
+		WatchCompact:  true,
+		WatchWidth:    200,
+		WatchHeight:   45,
+	})
+	out := buf.String()
+
+	found := false
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "CONNECTIONS") && strings.Contains(line, "EXTERNAL PEERS") && strings.Contains(line, "│") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Errorf("wide watch did not put connections and peers side by side:\n%s", out)
+	}
+	if !strings.Contains(out, "LISTENERS") {
+		t.Errorf("wide watch missing listeners:\n%s", out)
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) > 45 {
+		t.Errorf("wide watch rendered %d lines, want <= 45", len(lines))
+	}
+}
+
+func TestCompactWatchTwoColumnTinyHeight(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, watchBindings(), Options{
+		Report:        true,
+		ReportTitle:   "all ports",
+		WatchInterval: time.Second,
+		WatchCompact:  true,
+		WatchWidth:    200,
+		WatchHeight:   16,
+	})
+	out := buf.String()
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) > 16 {
+		t.Fatalf("two-column watch rendered %d lines, want <= 16:\n%s", len(lines), out)
+	}
+	if !strings.Contains(out, "portdx") {
+		t.Errorf("two-column watch dropped the header:\n%s", out)
+	}
+}
+
+func TestCompactWatchNarrowStaysSingleColumn(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, watchBindings(), Options{
+		Report:        true,
+		ReportTitle:   "all ports",
+		WatchInterval: time.Second,
+		WatchCompact:  true,
+		WatchWidth:    140,
+		WatchHeight:   45,
+	})
+	out := buf.String()
+	if strings.Contains(out, "│") {
+		t.Errorf("narrow watch should not use two columns:\n%s", out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "CONNECTIONS") && strings.Contains(line, "EXTERNAL PEERS") {
+			t.Errorf("narrow watch put sections on the same line: %q", line)
+		}
+	}
+}
+
 func TestCompactWatchFitsWidth(t *testing.T) {
-	for _, width := range []int{80, 100} {
+	for _, width := range []int{80, 100, 160, 200} {
 		var buf bytes.Buffer
 		Print(&buf, watchBindings(), Options{
 			Report:        true,
@@ -436,20 +508,22 @@ func TestCompactWatchFitsWidth(t *testing.T) {
 }
 
 func TestCompactWatchColorMatchesPlain(t *testing.T) {
-	var plain, colored bytes.Buffer
-	opt := Options{
-		Report:        true,
-		ReportTitle:   "all ports",
-		WatchInterval: time.Second,
-		WatchCompact:  true,
-		WatchWidth:    100,
-		WatchHeight:   30,
-	}
-	Print(&plain, watchBindings(), opt)
-	opt.Color = true
-	Print(&colored, watchBindings(), opt)
-	if got, want := stripANSI(colored.String()), plain.String(); got != want {
-		t.Errorf("colored compact watch differs from plain\n-- got --\n%s\n-- want --\n%s", got, want)
+	for _, width := range []int{100, 200} {
+		var plain, colored bytes.Buffer
+		opt := Options{
+			Report:        true,
+			ReportTitle:   "all ports",
+			WatchInterval: time.Second,
+			WatchCompact:  true,
+			WatchWidth:    width,
+			WatchHeight:   30,
+		}
+		Print(&plain, watchBindings(), opt)
+		opt.Color = true
+		Print(&colored, watchBindings(), opt)
+		if got, want := stripANSI(colored.String()), plain.String(); got != want {
+			t.Errorf("colored compact watch differs from plain at width %d\n-- got --\n%s\n-- want --\n%s", width, got, want)
+		}
 	}
 }
 

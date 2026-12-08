@@ -182,11 +182,12 @@ EXTERNAL PEERS  (4)
 Use `--watch` for a refreshing, height-aware dashboard. It implies `--report`,
 requires a terminal, and uses `--refresh` for the interval. The watch view keeps
 the header and counts visible, shows every row that fits, and only folds
-`TIME_WAIT` into a summary when the screen is actually full. Each section is
-capped to the remaining height so a busy host cannot push the top off the
-screen. Press `Ctrl+C` to stop. Use `--full` for the complete report, or `--tui`
-to explore every row interactively. Reverse-DNS results are cached across
-refreshes.
+`TIME_WAIT` into a summary when the screen is actually full. On terminals 150+
+columns wide, listeners stay full-width and connections and external peers are
+shown side by side; narrower terminals use one column. Each section is capped to
+the remaining height so a busy host cannot push the top off the screen. Press
+`Ctrl+C` to stop. Use `--full` for the complete report, or `--tui` to explore
+every row interactively. Reverse-DNS results are cached across refreshes.
 
 ### Scripting
 

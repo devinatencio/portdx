@@ -6,8 +6,15 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"portdx/internal/model"
+)
+
+const (
+	watchTwoColumnMin      = 150
+	watchTwoColumnSep      = " │ "
+	watchTwoColumnSepWidth = 3
 )
 
 // watchSection is one block in the compact watch dashboard. rows are already
@@ -31,8 +38,8 @@ func (s watchSection) lines() int {
 }
 
 // writeWatchReport renders the compact, height-aware watch view. It keeps the
-// header visible, hides TIME_WAIT detail, and caps each section so a busy host
-// cannot push the top of the report off the screen.
+// header visible, shows every row that fits, and switches to two columns when
+// the terminal has room for both connections and peers side by side.
 func writeWatchReport(w io.Writer, bindings []model.Binding, opt Options) {
 	width := opt.WatchWidth
 	height := opt.WatchHeight
@@ -51,42 +58,45 @@ func writeWatchReport(w io.Writer, bindings []model.Binding, opt Options) {
 	// visible gets rendered; the fitter only trims when the totals exceed the
 	// screen.
 	rowCap := height
-	sections := []watchSection{
-		{name: "LISTENERS", total: len(listeners), rows: listenerWatchRows(limitSlice(listeners, rowCap), scopes, width, opt.Color)},
-		{name: "EXTERNAL PEERS", total: len(peers), rows: peerWatchRows(limitSlice(peers, rowCap), width, opt.Color)},
-		{name: "CONNECTIONS", total: len(connections), rows: connectionWatchRows(limitSlice(connections, rowCap), width, opt.Color)},
+	listenerSection := watchSection{
+		name:  "LISTENERS",
+		total: len(listeners),
+		rows:  listenerWatchRows(limitSlice(listeners, rowCap), scopes, width, opt.Color),
 	}
-	for i := range sections {
-		sections[i].shown = len(sections[i].rows)
-	}
+	listenerSection.shown = len(listenerSection.rows)
 
 	usable := height - 1 // leave the cursor on the last row
 	if usable < 5 {
 		usable = height
 	}
-	fixed := 5 // title, summary, blank, blank, footer
-
-	for watchLineCount(sections, fixed, false) > usable && shrinkWatchSections(sections) {
+	bodyHeight := usable - 5 // title, summary, blank, blank, footer
+	if bodyHeight < 0 {
+		bodyHeight = 0
 	}
 
-	// If there is room after the active sections, promote TIME_WAIT from a
-	// one-line summary into a real section. Otherwise keep the summary.
-	drainRows := connectionWatchRows(limitSlice(draining, rowCap), width, opt.Color)
-	drainLine := ""
-	timeWaitShown := false
-	if len(draining) > 0 {
-		spare := usable - watchLineCount(sections, fixed, false)
-		for k := min(len(draining), spare); k >= 1; k-- {
-			trial := watchSection{name: "TIME_WAIT", total: len(draining), rows: drainRows, shown: k}
-			if watchLineCount(append(sections, trial), fixed, false) <= usable {
-				sections = append(sections, trial)
-				timeWaitShown = true
-				break
-			}
+	var (
+		body          []string
+		timeWaitShown bool
+	)
+	if width >= watchTwoColumnMin && len(connections) > 0 && len(peers) > 0 {
+		body, timeWaitShown = layoutWatchTwoColumn(listenerSection, connections, peers, draining, width, bodyHeight, opt, rowCap)
+	} else {
+		connectionSection := watchSection{
+			name:  "CONNECTIONS",
+			total: len(connections),
+			rows:  connectionWatchRows(limitSlice(connections, rowCap), width, opt.Color),
 		}
-		if !timeWaitShown && spare >= 2 {
-			drainLine = drainSummary(draining)
+		peerSection := watchSection{
+			name:  "EXTERNAL PEERS",
+			total: len(peers),
+			rows:  peerWatchRows(limitSlice(peers, rowCap), width, opt.Color),
 		}
+		connectionSection.shown = len(connectionSection.rows)
+		peerSection.shown = len(peerSection.rows)
+		body, timeWaitShown = layoutWatchSingleColumn(
+			[]watchSection{listenerSection, peerSection, connectionSection},
+			draining, width, bodyHeight, opt, rowCap,
+		)
 	}
 
 	header := []string{
@@ -99,29 +109,9 @@ func writeWatchReport(w io.Writer, bindings []model.Binding, opt Options) {
 		watchFooterLine(width, opt.Color),
 	}
 
-	var lines []string
+	lines := make([]string, 0, len(header)+len(body)+len(footer))
 	lines = append(lines, header...)
-	first := true
-	for _, s := range sections {
-		if s.lines() == 0 {
-			continue
-		}
-		if !first {
-			lines = append(lines, "")
-		}
-		first = false
-		lines = append(lines, watchSectionHeading(s, opt.Color))
-		lines = append(lines, s.rows[:s.shown]...)
-		if s.shown < s.total {
-			lines = append(lines, style(opt.Color, roleDim, fmt.Sprintf("  … %d more", s.total-s.shown)))
-		}
-	}
-	if drainLine != "" {
-		if !first {
-			lines = append(lines, "")
-		}
-		lines = append(lines, style(opt.Color, roleDim, truncateReportText(drainLine, width)))
-	}
+	lines = append(lines, body...)
 	lines = append(lines, footer...)
 	if len(lines) > usable {
 		lines = lines[:usable]
@@ -129,6 +119,155 @@ func writeWatchReport(w io.Writer, bindings []model.Binding, opt Options) {
 	for _, line := range lines {
 		fmt.Fprintln(w, line)
 	}
+}
+
+func layoutWatchSingleColumn(sections []watchSection, draining []model.Binding, width, bodyHeight int, opt Options, rowCap int) ([]string, bool) {
+	for watchLineCount(sections, 0, false) > bodyHeight && shrinkWatchSections(sections) {
+	}
+
+	drainRows := connectionWatchRows(limitSlice(draining, rowCap), width, opt.Color)
+	drainLine := ""
+	timeWaitShown := false
+	if len(draining) > 0 {
+		spare := bodyHeight - watchLineCount(sections, 0, false)
+		for k := min(len(draining), spare); k >= 1; k-- {
+			trial := watchSection{name: "TIME_WAIT", total: len(draining), rows: drainRows, shown: k}
+			if watchLineCount(append(sections, trial), 0, false) <= bodyHeight {
+				sections = append(sections, trial)
+				timeWaitShown = true
+				break
+			}
+		}
+		if !timeWaitShown && spare >= 2 {
+			drainLine = drainSummary(draining)
+		}
+	}
+
+	lines := sectionLines(sections, opt.Color)
+	if drainLine != "" {
+		if len(lines) > 0 {
+			lines = append(lines, "")
+		}
+		lines = append(lines, style(opt.Color, roleDim, truncateReportText(drainLine, width)))
+	}
+	if len(lines) > bodyHeight {
+		lines = lines[:bodyHeight]
+	}
+	return lines, timeWaitShown
+}
+
+func layoutWatchTwoColumn(listener watchSection, connections []model.Binding, peers []reportPeer, draining []model.Binding, width, bodyHeight int, opt Options, rowCap int) ([]string, bool) {
+	avail := width - watchTwoColumnSepWidth
+	if avail < 100 {
+		connectionSection := watchSection{
+			name:  "CONNECTIONS",
+			total: len(connections),
+			rows:  connectionWatchRows(limitSlice(connections, rowCap), width, opt.Color),
+		}
+		peerSection := watchSection{
+			name:  "EXTERNAL PEERS",
+			total: len(peers),
+			rows:  peerWatchRows(limitSlice(peers, rowCap), width, opt.Color),
+		}
+		connectionSection.shown = len(connectionSection.rows)
+		peerSection.shown = len(peerSection.rows)
+		return layoutWatchSingleColumn([]watchSection{listener, peerSection, connectionSection}, draining, width, bodyHeight, opt, rowCap)
+	}
+	leftW := avail * 56 / 100
+	rightW := avail - leftW
+
+	connectionSection := watchSection{
+		name:  "CONNECTIONS",
+		total: len(connections),
+		rows:  connectionWatchRows(limitSlice(connections, rowCap), leftW, opt.Color),
+	}
+	peerSection := watchSection{
+		name:  "EXTERNAL PEERS",
+		total: len(peers),
+		rows:  peerWatchRows(limitSlice(peers, rowCap), rightW, opt.Color),
+	}
+	connectionSection.shown = len(connectionSection.rows)
+	peerSection.shown = len(peerSection.rows)
+
+	// Keep the listener block to roughly a third of the body so the panes get
+	// the rest of the screen.
+	maxTop := max(2, bodyHeight/3)
+	if listener.shown > maxTop {
+		listener.shown = maxTop
+	}
+	const minBottom = 4
+	for listener.lines() > 0 && bodyHeight-listener.lines()-1 < minBottom {
+		listener.shown--
+	}
+
+	topLines := sectionLines([]watchSection{listener}, opt.Color)
+	bottomHeight := bodyHeight - len(topLines)
+	if len(topLines) > 0 {
+		bottomHeight--
+	}
+	if bottomHeight < 0 {
+		bottomHeight = 0
+	}
+
+	leftSections := []watchSection{connectionSection}
+	for watchLineCount(leftSections, 0, false) > bottomHeight && shrinkWatchSections(leftSections) {
+	}
+	leftLines := sectionLines(leftSections, opt.Color)
+	if len(leftLines) > bottomHeight {
+		leftLines = leftLines[:bottomHeight]
+	}
+
+	rightSections := []watchSection{peerSection}
+	for watchLineCount(rightSections, 0, false) > bottomHeight && shrinkWatchSections(rightSections) {
+	}
+	drainLine := ""
+	timeWaitShown := false
+	if len(draining) > 0 {
+		drainRows := connectionWatchRows(limitSlice(draining, rowCap), rightW, opt.Color)
+		spare := bottomHeight - watchLineCount(rightSections, 0, false)
+		for k := min(len(draining), spare); k >= 1; k-- {
+			trial := watchSection{name: "TIME_WAIT", total: len(draining), rows: drainRows, shown: k}
+			if watchLineCount(append(rightSections, trial), 0, false) <= bottomHeight {
+				rightSections = append(rightSections, trial)
+				timeWaitShown = true
+				break
+			}
+		}
+		if !timeWaitShown && spare >= 2 {
+			drainLine = drainSummary(draining)
+		}
+	}
+	rightLines := sectionLines(rightSections, opt.Color)
+	if drainLine != "" {
+		if len(rightLines) > 0 {
+			rightLines = append(rightLines, "")
+		}
+		rightLines = append(rightLines, style(opt.Color, roleDim, truncateReportText(drainLine, rightW)))
+	}
+	if len(rightLines) > bottomHeight {
+		rightLines = rightLines[:bottomHeight]
+	}
+
+	body := make([]string, 0, len(topLines)+bottomHeight+1)
+	body = append(body, topLines...)
+	if len(topLines) > 0 && bottomHeight > 0 {
+		body = append(body, "")
+	}
+	for i := 0; i < bottomHeight; i++ {
+		left := ""
+		if i < len(leftLines) {
+			left = leftLines[i]
+		}
+		right := ""
+		if i < len(rightLines) {
+			right = rightLines[i]
+		}
+		if left == "" && right == "" {
+			break
+		}
+		body = append(body, padANSI(left, leftW)+watchTwoColumnSep+right)
+	}
+	return body, timeWaitShown
 }
 
 func splitWatchBindings(bindings []model.Binding) (listeners, connections, draining []model.Binding) {
@@ -153,6 +292,26 @@ func limitSlice[T any](items []T, n int) []T {
 		return items[:n]
 	}
 	return items
+}
+
+func sectionLines(sections []watchSection, color bool) []string {
+	var lines []string
+	first := true
+	for _, s := range sections {
+		if s.lines() == 0 {
+			continue
+		}
+		if !first {
+			lines = append(lines, "")
+		}
+		first = false
+		lines = append(lines, watchSectionHeading(s, color))
+		lines = append(lines, s.rows[:s.shown]...)
+		if s.shown < s.total {
+			lines = append(lines, style(color, roleDim, fmt.Sprintf("  … %d more", s.total-s.shown)))
+		}
+	}
+	return lines
 }
 
 func watchLineCount(sections []watchSection, fixed int, hasDrain bool) int {
@@ -182,7 +341,7 @@ func watchLineCount(sections []watchSection, fixed int, hasDrain bool) int {
 // connection list entirely. Ties prefer raw connections.
 func shrinkWatchSections(sections []watchSection) bool {
 	idx := -1
-	for _, i := range []int{2, 1, 0} {
+	for i := len(sections) - 1; i >= 0; i-- {
 		if sections[i].shown == 0 {
 			continue
 		}
@@ -351,4 +510,32 @@ func drainSummary(draining []model.Binding) string {
 		line += fmt.Sprintf("  ·  … %d more ports", len(list)-3)
 	}
 	return line
+}
+
+// padANSI pads s to width columns without counting ANSI color sequences.
+func padANSI(s string, width int) string {
+	if n := width - ansiWidth(s); n > 0 {
+		return s + strings.Repeat(" ", n)
+	}
+	return s
+}
+
+func ansiWidth(s string) int {
+	width := 0
+	for i := 0; i < len(s); {
+		if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '[' {
+			i += 2
+			for i < len(s) && (s[i] < '@' || s[i] > '~') {
+				i++
+			}
+			if i < len(s) {
+				i++ // consume the final CSI byte
+			}
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		width++
+		i += size
+	}
+	return width
 }
