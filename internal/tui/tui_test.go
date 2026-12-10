@@ -365,6 +365,30 @@ func TestLayout(t *testing.T) {
 	}
 }
 
+func TestListenerAgeRightAligned(t *testing.T) {
+	m := testModel()
+	m.width = 120
+
+	short := testBinding(8080, model.TCP, 1, "short", "dev")
+	short.Processes[0].Start = time.Now().Add(-3 * time.Minute)
+	long := testBinding(8081, model.TCP, 2, "long", "dev")
+	long.Processes[0].Start = time.Now().Add(-(18*24 + 16) * time.Hour)
+
+	shortLine := m.rowLine(0, short, 120, false)
+	longLine := m.rowLine(1, long, 120, false)
+
+	shortAt := strings.Index(shortLine, "3m")
+	longAt := strings.Index(longLine, "18d16h")
+	if shortAt < 0 || longAt < 0 {
+		t.Fatalf("AGE values missing:\n%q\n%q", shortLine, longLine)
+	}
+	shortEnd := shortAt + len("3m")
+	longEnd := longAt + len("18d16h")
+	if shortEnd != longEnd {
+		t.Fatalf("AGE values not right-aligned: 3m ends at %d, 18d16h ends at %d", shortEnd, longEnd)
+	}
+}
+
 func TestLayoutUsesActualAddressWidths(t *testing.T) {
 	m := testModel(
 		testConnection(50001, "8.8.8.8:443", model.Established, 1, "node", "dev"),

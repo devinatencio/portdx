@@ -526,6 +526,10 @@ func addCol(r *row, kind role, s string, width int) {
 	r.add(kind, pad(s, width))
 }
 
+func addColRight(r *row, kind role, s string, width int) {
+	r.add(kind, padLeft(s, width))
+}
+
 func (m *Model) columnHeader(w int, connections bool) string {
 	l := m.tableLayout(w, connections)
 
@@ -546,7 +550,7 @@ func (m *Model) columnHeader(w int, connections bool) string {
 	addCol(r, roleHeader, "STATE", 12)
 	r.add(roleDefault, " ")
 	if connections && l.showSeen {
-		addCol(r, roleHeader, "SEEN", 6)
+		addColRight(r, roleHeader, "SEEN", 6)
 		r.add(roleDefault, " ")
 	}
 	addCol(r, roleHeader, "PID", 7)
@@ -559,7 +563,7 @@ func (m *Model) columnHeader(w int, connections bool) string {
 	if !connections {
 		if l.showAge {
 			r.add(roleDefault, " ")
-			addCol(r, roleHeader, "AGE", 7)
+			addColRight(r, roleHeader, "AGE", 7)
 		}
 		r.add(roleDefault, " ")
 		addCol(r, roleHeader, "CONNS", 6)
@@ -629,7 +633,7 @@ func (m *Model) rowLine(i int, b model.Binding, w int, connections bool) string 
 	addCol(r, stateRole(b.Socket.State), string(b.Socket.State), 12)
 	r.add(roleDefault, " ")
 	if connections && l.showSeen {
-		addCol(r, roleNote, m.seenText(b), 6)
+		addColRight(r, roleNote, m.seenText(b), 6)
 		r.add(roleDefault, " ")
 	}
 	addCol(r, roleDefault, pid, 7)
@@ -642,7 +646,7 @@ func (m *Model) rowLine(i int, b model.Binding, w int, connections bool) string 
 	if !connections {
 		if l.showAge {
 			r.add(roleDefault, " ")
-			addCol(r, roleMuted, age, 7)
+			addColRight(r, roleDefault, age, 7)
 		}
 		r.add(roleDefault, " ")
 		addCol(r, roleConn, strconv.Itoa(b.Conns), 6)
@@ -1082,7 +1086,7 @@ func (m *Model) rightColumns(w int) string {
 		r.add(roleDefault, " ")
 		addCol(r, roleHeader, "STATE", 11)
 		r.add(roleDefault, " ")
-		addCol(r, roleHeader, "SEEN", 6)
+		addColRight(r, roleHeader, "SEEN", 6)
 		return r.finish(m.style, w)
 	}
 
@@ -1093,7 +1097,7 @@ func (m *Model) rightColumns(w int) string {
 	r.add(roleDefault, " ")
 	addCol(r, roleHeader, "PID", 6)
 	r.add(roleDefault, " ")
-	addCol(r, roleHeader, "SEEN", 6)
+	addColRight(r, roleHeader, "SEEN", 6)
 	return r.finish(m.style, w)
 }
 
@@ -1208,7 +1212,7 @@ func (m *Model) rightRow(i int, b model.Binding, w int) string {
 		r.add(roleDefault, " ")
 		addCol(r, stateRole(b.Socket.State), string(b.Socket.State), 11)
 		r.add(roleDefault, " ")
-		addCol(r, roleNote, m.seenText(b), 6)
+		addColRight(r, roleNote, m.seenText(b), 6)
 	} else {
 		rw := remoteWidth(w)
 		remote := "-"
@@ -1221,7 +1225,7 @@ func (m *Model) rightRow(i int, b model.Binding, w int) string {
 		r.add(roleDefault, " ")
 		addCol(r, roleDefault, pidText(b), 6)
 		r.add(roleDefault, " ")
-		addCol(r, roleNote, m.seenText(b), 6)
+		addColRight(r, roleNote, m.seenText(b), 6)
 	}
 
 	if selected && m.focus == paneConnections {
@@ -1372,7 +1376,7 @@ func (m *Model) bandwidthColumns(w int) string {
 	r.add(roleDefault, " ")
 	addCol(r, roleHeader, "PID", 7)
 	r.add(roleDefault, " ")
-	addCol(r, roleHeader, "AGE", 7)
+	addColRight(r, roleHeader, "AGE", 7)
 	r.add(roleDefault, " ")
 	addCol(r, roleHeader, "↓ RATE", 12)
 	r.add(roleDefault, " ")
@@ -1403,7 +1407,7 @@ func (m *Model) bandwidthRowLine(entry bandwidthRow, w int) string {
 	r.add(roleDefault, " ")
 	addCol(r, roleMuted, strconv.Itoa(entry.PID), 7)
 	r.add(roleDefault, " ")
-	addCol(r, roleMuted, age, 7)
+	addColRight(r, roleMuted, age, 7)
 	r.add(roleDefault, " ")
 	addCol(r, roleRx, formatBitRate(entry.RXRate), 12)
 	r.add(roleDefault, " ")
@@ -2026,6 +2030,14 @@ func pad(s string, w int) string {
 	s = truncate(s, w)
 	if n := w - textWidth(s); n > 0 {
 		return s + strings.Repeat(" ", n)
+	}
+	return s
+}
+
+func padLeft(s string, w int) string {
+	s = truncate(s, w)
+	if n := w - textWidth(s); n > 0 {
+		return strings.Repeat(" ", n) + s
 	}
 	return s
 }
