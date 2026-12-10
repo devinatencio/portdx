@@ -347,6 +347,17 @@ func TestLayout(t *testing.T) {
 	if conns.localWidth <= 17 || conns.remoteWidth <= 17 {
 		t.Errorf("120 cols: local=%d remote=%d, want room for full IPv4 addrs", conns.localWidth, conns.remoteWidth)
 	}
+	if !conns.showSeen {
+		t.Error("120 cols: connections layout should show SEEN")
+	}
+	if conns.showAge {
+		t.Error("connections layout should not show process AGE")
+	}
+
+	narrow := layoutFor(90, true)
+	if narrow.showSeen {
+		t.Error("90 cols: connections layout should hide SEEN")
+	}
 
 	wide := layoutFor(200, true)
 	if wide.localWidth < 47 || wide.remoteWidth < 47 {
@@ -605,6 +616,41 @@ func TestConnectionsView(t *testing.T) {
 	m.applyFilter()
 	if !strings.Contains(m.View().Content, "CONNS") {
 		t.Error("listeners view missing CONNS column")
+	}
+}
+
+func TestConnectionsViewShowsSeenNotProcessAge(t *testing.T) {
+	listener := testBinding(8080, model.TCP, 1, "node server.js", "dev")
+	listener.Conns = 1
+	conn := testConnection(8080, "10.0.0.5:51234", model.Established, 1, "node server.js", "dev")
+	conn.Processes[0].Start = time.Now().Add(-72 * time.Hour)
+
+	m := testModel(listener, conn)
+	m.width = 120
+	m.allConns = true
+	m.applyFilter()
+	m.trackConnections()
+
+	header := m.columnHeader(120, true)
+	for _, want := range []string{"STATE", "SEEN", "PID"} {
+		if !strings.Contains(header, want) {
+			t.Errorf("connections header missing %q: %q", want, header)
+		}
+	}
+	if strings.Contains(header, "AGE") {
+		t.Errorf("connections header should not show AGE: %q", header)
+	}
+	state, seen, pid := strings.Index(header, "STATE"), strings.Index(header, "SEEN"), strings.Index(header, "PID")
+	if !(state < seen && seen < pid) {
+		t.Errorf("connections header order STATE=%d SEEN=%d PID=%d, want STATE < SEEN < PID: %q", state, seen, pid, header)
+	}
+
+	out := m.View().Content
+	if !strings.Contains(out, "SEEN") || !strings.Contains(out, "new") {
+		t.Errorf("connections view missing SEEN value:\n%s", out)
+	}
+	if strings.Contains(out, "3d") || strings.Contains(out, "72h") {
+		t.Errorf("connections view rendered process age:\n%s", out)
 	}
 }
 

@@ -381,6 +381,7 @@ type tableLayout struct {
 	addressWidth int
 	showUser     bool
 	showAge      bool
+	showSeen     bool
 	showNotes    bool
 	connections  bool
 }
@@ -440,14 +441,14 @@ func layoutForWidths(width int, connections bool, maxLocal, maxRemote int) table
 		// at the longest IPv6 addr:port, so IPv4 views leave more room for
 		// the process and notes columns.
 		l.showUser = width >= 115
-		l.showAge = width >= 130
+		l.showSeen = width >= 100
 		l.showNotes = width >= 150
 		fixed := 38
 		if l.showUser {
 			fixed += 10
 		}
-		if l.showAge {
-			fixed += 8
+		if l.showSeen {
+			fixed += 7
 		}
 		fixed += notesReserve(width, l.showNotes)
 		procMin := 6
@@ -544,6 +545,10 @@ func (m *Model) columnHeader(w int, connections bool) string {
 	r.add(roleDefault, " ")
 	addCol(r, roleHeader, "STATE", 12)
 	r.add(roleDefault, " ")
+	if connections && l.showSeen {
+		addCol(r, roleHeader, "SEEN", 6)
+		r.add(roleDefault, " ")
+	}
 	addCol(r, roleHeader, "PID", 7)
 	r.add(roleDefault, " ")
 	if l.showUser {
@@ -551,11 +556,11 @@ func (m *Model) columnHeader(w int, connections bool) string {
 		r.add(roleDefault, " ")
 	}
 	addCol(r, roleHeader, "PROCESS", l.procWidth)
-	if l.showAge {
-		r.add(roleDefault, " ")
-		addCol(r, roleHeader, "AGE", 7)
-	}
 	if !connections {
+		if l.showAge {
+			r.add(roleDefault, " ")
+			addCol(r, roleHeader, "AGE", 7)
+		}
 		r.add(roleDefault, " ")
 		addCol(r, roleHeader, "CONNS", 6)
 	}
@@ -623,6 +628,10 @@ func (m *Model) rowLine(i int, b model.Binding, w int, connections bool) string 
 	r.add(roleDefault, " ")
 	addCol(r, stateRole(b.Socket.State), string(b.Socket.State), 12)
 	r.add(roleDefault, " ")
+	if connections && l.showSeen {
+		addCol(r, roleNote, m.seenText(b), 6)
+		r.add(roleDefault, " ")
+	}
 	addCol(r, roleDefault, pid, 7)
 	r.add(roleDefault, " ")
 	if l.showUser {
@@ -630,11 +639,11 @@ func (m *Model) rowLine(i int, b model.Binding, w int, connections bool) string 
 		r.add(roleDefault, " ")
 	}
 	addCol(r, roleDefault, cmd, l.procWidth)
-	if l.showAge {
-		r.add(roleDefault, " ")
-		addCol(r, roleMuted, age, 7)
-	}
 	if !connections {
+		if l.showAge {
+			r.add(roleDefault, " ")
+			addCol(r, roleMuted, age, 7)
+		}
 		r.add(roleDefault, " ")
 		addCol(r, roleConn, strconv.Itoa(b.Conns), 6)
 	}

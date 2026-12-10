@@ -91,7 +91,7 @@ func buildTable(bindings []model.Binding, opt Options) ([]tableCell, [][]tableCe
 		if showHost {
 			header = append(header, tableCell{"HOST", roleHeader})
 		}
-		for _, h := range []string{"STATE", "PID", "USER", "PROCESS", "AGE", "NOTES"} {
+		for _, h := range []string{"STATE", "PID", "USER", "PROCESS", "NOTES"} {
 			header = append(header, tableCell{h, roleHeader})
 		}
 	} else {
@@ -163,7 +163,6 @@ func buildTable(bindings []model.Binding, opt Options) ([]tableCell, [][]tableCe
 				tableCell{pid, pidRole},
 				tableCell{user, userRole},
 				tableCell{proc, procRole},
-				tableCell{age, roleDim},
 				tableCell{notes, notesRole},
 			)
 			rows = append(rows, row)

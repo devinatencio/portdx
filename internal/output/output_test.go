@@ -642,6 +642,28 @@ func TestConnectionTableShowsRemote(t *testing.T) {
 	}
 }
 
+func TestConnectionTableOmitsProcessAge(t *testing.T) {
+	b := connectionBinding()
+	b.Processes[0].Start = time.Now().Add(-72 * time.Hour)
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{b}, Options{Connections: true})
+	out := buf.String()
+	if strings.Contains(out, "AGE") {
+		t.Errorf("connection table should not show AGE:\n%s", out)
+	}
+	if strings.Contains(out, "3d") || strings.Contains(out, "72h") {
+		t.Errorf("connection table rendered process age:\n%s", out)
+	}
+}
+
+func TestListenerTableShowsAge(t *testing.T) {
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{sampleBinding()}, Options{})
+	if !strings.Contains(buf.String(), "AGE") {
+		t.Errorf("listener table missing AGE header:\n%s", buf.String())
+	}
+}
+
 func TestConnectionTableShowsRemoteHost(t *testing.T) {
 	b := connectionBinding()
 	b.RemoteHost = "peer.example"

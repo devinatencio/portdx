@@ -111,9 +111,9 @@ Build static `.deb`, `.rpm`, and `.tar.gz` artifacts for amd64 and arm64:
 
 Outputs in `dist/`:
 
-- `portdx_0.9.28_amd64.deb`, `portdx_0.9.28_arm64.deb`
-- `portdx-0.9.28-1.x86_64.rpm`, `portdx-0.9.28-1.aarch64.rpm`
-- `portdx_0.9.28_linux_amd64.tar.gz`, `portdx_0.9.28_linux_arm64.tar.gz`
+- `portdx_0.9.29_amd64.deb`, `portdx_0.9.29_arm64.deb`
+- `portdx-0.9.29-1.x86_64.rpm`, `portdx-0.9.29-1.aarch64.rpm`
+- `portdx_0.9.29_linux_amd64.tar.gz`, `portdx_0.9.29_linux_arm64.tar.gz`
 - `portdx.1.gz` (man page, also installed by the packages)
 - `checksums.txt`
 
@@ -122,18 +122,18 @@ The packages also install `portdx-download-geoip` for optional GeoIP data.
 Install the RPM on AlmaLinux/RHEL/Fedora:
 
 ```sh
-sudo dnf install ./portdx-0.9.28-1.x86_64.rpm
+sudo dnf install ./portdx-0.9.29-1.x86_64.rpm
 portdx --version
 man portdx
 ```
 
 Local RPMs are unsigned; if `dnf` enforces GPG checks, use
-`sudo dnf install --nogpgcheck ./portdx-0.9.28-1.x86_64.rpm`.
+`sudo dnf install --nogpgcheck ./portdx-0.9.29-1.x86_64.rpm`.
 
 Install the Debian package:
 
 ```sh
-sudo apt install ./portdx_0.9.28_amd64.deb
+sudo apt install ./portdx_0.9.29_amd64.deb
 portdx --version
 man portdx
 ```
@@ -141,10 +141,10 @@ man portdx
 Or use the tarball (works on any Linux distro):
 
 ```sh
-tar xzf portdx_0.9.28_linux_amd64.tar.gz
-sudo install -m 0755 portdx_0.9.28_linux_amd64/portdx /usr/local/bin/portdx
-sudo install -m 0755 portdx_0.9.28_linux_amd64/portdx-download-geoip /usr/local/bin/portdx-download-geoip
-sudo install -Dm644 portdx_0.9.28_linux_amd64/portdx.1 /usr/local/share/man/man1/portdx.1
+tar xzf portdx_0.9.29_linux_amd64.tar.gz
+sudo install -m 0755 portdx_0.9.29_linux_amd64/portdx /usr/local/bin/portdx
+sudo install -m 0755 portdx_0.9.29_linux_amd64/portdx-download-geoip /usr/local/bin/portdx-download-geoip
+sudo install -Dm644 portdx_0.9.29_linux_amd64/portdx.1 /usr/local/share/man/man1/portdx.1
 man portdx
 ```
 
@@ -215,7 +215,10 @@ draining/loopback/secondary fields, and red `CLOSE`/errors.
 With `--connections`, listener rows are listed first, then non-listening
 sockets grouped by local port, state, and remote peer. That keeps the CLI view
 oriented the same way as the TUI: what is listening first, what it is talking
-to second.
+to second. Connection rows deliberately omit `AGE`: the kernel does not expose
+when a socket was accepted, and the owning process's age would describe the
+daemon, not the connection. In the TUI, connection panes show `SEEN` — how long
+the current portdx session has observed that endpoint.
 
 `--report` is the grouped human view: a `LISTENERS` section with connection
 counts and remote-scope breakdowns, a `CONNECTIONS` section, and an
@@ -346,17 +349,20 @@ country and network owner appear on peer rows when available.
 | `?` | help |
 | `q` / ctrl-c | quit |
 
-The table is responsive: user, age, and notes columns appear as the terminal
-widens. Only listening sockets can be killed from the TUI, and a forwarder is
+The table is responsive: user, age (or connection `SEEN`), and notes columns
+appear as the terminal widens. Only listening sockets can be killed from the TUI, and a forwarder is
 labeled as such in the confirmation. The TUI uses Bubble Tea v2 for input and
 terminal lifecycle, with a small local renderer and theme (no Lip Gloss or
 Bubbles).
 
 The **connections view** (`c`, or start with `--connections`) shows one row per
 non-listening socket with `LOCAL` and `REMOTE` columns, including
-`ESTABLISHED`, `CLOSE_WAIT`, and `TIME_WAIT`. Listener rows show a `CONNS` count
-and `close_wait`/`time_wait` notes. Press `p` to freeze live refresh while you
-read; `r` still refreshes once while paused.
+`ESTABLISHED`, `CLOSE_WAIT`, and `TIME_WAIT`. Connection rows show `SEEN` after
+`STATE`: the time since this portdx session first observed that endpoint. `SEEN`
+is session-relative and resets when portdx restarts; it is not the kernel
+connection age. Listener rows show a `CONNS` count and `close_wait`/`time_wait`
+notes; their `AGE` column is the owning process's uptime. Press `p` to freeze
+live refresh while you read; `r` still refreshes once while paused.
 
 On terminals **100+ columns wide**, `--connections` / `c` opens the two-pane
 inspector: listeners with their `CONNS` count on the left, and the selected
@@ -571,7 +577,8 @@ local port are distinct connections, not a reusable listener. The same fields
 are exposed in JSON as `reuse_port`, `dual_stack`, `group_size`, and `notes`,
 plus `active_connections`, `close_wait`, and `time_wait` on listeners, and
 `remote_host` when `--rdns` resolved a PTR. The process is exported as both
-`name` (short) and `cmd` (full).
+`name` (short) and `cmd` (full). `started_at` and `age_seconds` describe the
+owning process, not the connection.
 
 On macOS the `lsof` backend has no socket inode, so it cannot distinguish two
 fds for one socket from two `SO_REUSEPORT` sockets in the same process. Grouping

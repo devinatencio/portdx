@@ -1,4 +1,4 @@
-.TH PORTDX 1 "2026-12-07" "portdx 0.9.28" "User Commands"
+.TH PORTDX 1 "2026-12-10" "portdx 0.9.29" "User Commands"
 .SH NAME
 portdx \- find and free TCP/UDP ports
 .SH SYNOPSIS
@@ -44,7 +44,15 @@ Show detailed output: command, working directory, start time, and parent PID.
 .BR \-c ", " \-\-connections
 Include established, close-wait, and time-wait sockets. Listener rows are
 listed first; connection rows follow, grouped by local service, state, and
-remote peer.
+remote peer. Connection rows omit a process age: the kernel does not expose
+when a socket was accepted, and the owning process's age would describe the
+daemon rather than the connection. In the TUI, connection panes show
+.B SEEN
+instead, the time since the current
+.B portdx
+run first observed that endpoint. It is session-relative and resets when
+.B portdx
+restarts.
 .TP
 .B \-\-report
 Print a grouped human report with
@@ -88,6 +96,10 @@ treated as trusted identity.
 .TP
 .B \-\-json
 Print machine-readable JSON (schema version 1).
+.B started_at
+and
+.B age_seconds
+describe the owning process, not the connection.
 .TP
 .B \-\-porcelain
 Print owner PIDs only, one per line.
