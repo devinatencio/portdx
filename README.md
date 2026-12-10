@@ -111,9 +111,9 @@ Build static `.deb`, `.rpm`, and `.tar.gz` artifacts for amd64 and arm64:
 
 Outputs in `dist/`:
 
-- `portdx_0.9.29_amd64.deb`, `portdx_0.9.29_arm64.deb`
-- `portdx-0.9.29-1.x86_64.rpm`, `portdx-0.9.29-1.aarch64.rpm`
-- `portdx_0.9.29_linux_amd64.tar.gz`, `portdx_0.9.29_linux_arm64.tar.gz`
+- `portdx_0.9.30_amd64.deb`, `portdx_0.9.30_arm64.deb`
+- `portdx-0.9.30-1.x86_64.rpm`, `portdx-0.9.30-1.aarch64.rpm`
+- `portdx_0.9.30_linux_amd64.tar.gz`, `portdx_0.9.30_linux_arm64.tar.gz`
 - `portdx.1.gz` (man page, also installed by the packages)
 - `checksums.txt`
 
@@ -122,18 +122,18 @@ The packages also install `portdx-download-geoip` for optional GeoIP data.
 Install the RPM on AlmaLinux/RHEL/Fedora:
 
 ```sh
-sudo dnf install ./portdx-0.9.29-1.x86_64.rpm
+sudo dnf install ./portdx-0.9.30-1.x86_64.rpm
 portdx --version
 man portdx
 ```
 
 Local RPMs are unsigned; if `dnf` enforces GPG checks, use
-`sudo dnf install --nogpgcheck ./portdx-0.9.29-1.x86_64.rpm`.
+`sudo dnf install --nogpgcheck ./portdx-0.9.30-1.x86_64.rpm`.
 
 Install the Debian package:
 
 ```sh
-sudo apt install ./portdx_0.9.29_amd64.deb
+sudo apt install ./portdx_0.9.30_amd64.deb
 portdx --version
 man portdx
 ```
@@ -141,10 +141,10 @@ man portdx
 Or use the tarball (works on any Linux distro):
 
 ```sh
-tar xzf portdx_0.9.29_linux_amd64.tar.gz
-sudo install -m 0755 portdx_0.9.29_linux_amd64/portdx /usr/local/bin/portdx
-sudo install -m 0755 portdx_0.9.29_linux_amd64/portdx-download-geoip /usr/local/bin/portdx-download-geoip
-sudo install -Dm644 portdx_0.9.29_linux_amd64/portdx.1 /usr/local/share/man/man1/portdx.1
+tar xzf portdx_0.9.30_linux_amd64.tar.gz
+sudo install -m 0755 portdx_0.9.30_linux_amd64/portdx /usr/local/bin/portdx
+sudo install -m 0755 portdx_0.9.30_linux_amd64/portdx-download-geoip /usr/local/bin/portdx-download-geoip
+sudo install -Dm644 portdx_0.9.30_linux_amd64/portdx.1 /usr/local/share/man/man1/portdx.1
 man portdx
 ```
 
