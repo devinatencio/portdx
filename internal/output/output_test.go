@@ -627,6 +627,41 @@ func TestListenerTableShowsConns(t *testing.T) {
 	}
 }
 
+func TestListenerTableRightAlignsConns(t *testing.T) {
+	short := sampleBinding()
+	short.Socket.Local.Port = 8080
+	short.Processes[0].Cmd = "short"
+	short.Conns = 12
+
+	long := sampleBinding()
+	long.Socket.Local.Port = 8081
+	long.Processes[0].Cmd = "long"
+	long.Conns = 345
+
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{short, long}, Options{})
+
+	shortEnd, longEnd := -1, -1
+	for _, line := range strings.Split(buf.String(), "\n") {
+		switch {
+		case strings.HasPrefix(line, "8080"):
+			if i := strings.Index(line, "12"); i >= 0 {
+				shortEnd = i + len("12")
+			}
+		case strings.HasPrefix(line, "8081"):
+			if i := strings.Index(line, "345"); i >= 0 {
+				longEnd = i + len("345")
+			}
+		}
+	}
+	if shortEnd < 0 || longEnd < 0 {
+		t.Fatalf("CONNS values missing:\n%s", buf.String())
+	}
+	if shortEnd != longEnd {
+		t.Errorf("CONNS values not right-aligned: 12 ends at %d, 345 ends at %d\n%s", shortEnd, longEnd, buf.String())
+	}
+}
+
 func TestConnectionTableShowsRemote(t *testing.T) {
 	var buf bytes.Buffer
 	Print(&buf, []model.Binding{connectionBinding()}, Options{Connections: true})

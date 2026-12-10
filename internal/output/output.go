@@ -74,11 +74,48 @@ type tableCell struct {
 
 func writeTable(w io.Writer, bindings []model.Binding, opt Options) {
 	header, rows := buildTable(bindings, opt)
+	rightAlignColumn(header, rows, "CONNS")
 	if opt.Color {
 		writeColorTable(w, header, rows)
 		return
 	}
 	writePlainTable(w, header, rows)
+}
+
+// rightAlignColumn left-pads a column so tabwriter and the color renderer both
+// produce the same right-aligned output.
+func rightAlignColumn(header []tableCell, rows [][]tableCell, name string) {
+	col := -1
+	for i := range header {
+		if header[i].text == name {
+			col = i
+			break
+		}
+	}
+	if col < 0 {
+		return
+	}
+
+	width := utf8.RuneCountInString(header[col].text)
+	for _, row := range rows {
+		if col < len(row) {
+			if n := utf8.RuneCountInString(row[col].text); n > width {
+				width = n
+			}
+		}
+	}
+
+	pad := func(cell *tableCell) {
+		if n := width - utf8.RuneCountInString(cell.text); n > 0 {
+			cell.text = strings.Repeat(" ", n) + cell.text
+		}
+	}
+	pad(&header[col])
+	for _, row := range rows {
+		if col < len(row) {
+			pad(&row[col])
+		}
+	}
 }
 
 func buildTable(bindings []model.Binding, opt Options) ([]tableCell, [][]tableCell) {
