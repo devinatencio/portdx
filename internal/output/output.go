@@ -220,7 +220,7 @@ func buildTable(bindings []model.Binding, opt Options) ([]tableCell, [][]tableCe
 			{user, userRole},
 			{proc, procRole},
 			{conns, roleDefault},
-			{age, roleDim},
+			{age, roleDefault},
 			{notes, notesRole},
 		})
 	}

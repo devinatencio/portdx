@@ -662,6 +662,23 @@ func TestListenerTableRightAlignsConns(t *testing.T) {
 	}
 }
 
+func TestListenerAgeUsesDefaultColor(t *testing.T) {
+	header, rows := buildTable([]model.Binding{sampleBinding()}, Options{})
+	col := -1
+	for i, cell := range header {
+		if cell.text == "AGE" {
+			col = i
+			break
+		}
+	}
+	if col < 0 {
+		t.Fatal("AGE column missing")
+	}
+	if got := rows[0][col].role; got != roleDefault {
+		t.Errorf("AGE role = %v, want roleDefault", got)
+	}
+}
+
 func TestListenerTableRightAlignsAge(t *testing.T) {
 	short := sampleBinding()
 	short.Socket.Local.Port = 8080
