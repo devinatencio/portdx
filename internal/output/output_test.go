@@ -662,6 +662,41 @@ func TestListenerTableRightAlignsConns(t *testing.T) {
 	}
 }
 
+func TestListenerTableRightAlignsAge(t *testing.T) {
+	short := sampleBinding()
+	short.Socket.Local.Port = 8080
+	short.Processes[0].Cmd = "short"
+	short.Processes[0].Start = time.Now().Add(-3 * time.Minute)
+
+	long := sampleBinding()
+	long.Socket.Local.Port = 8081
+	long.Processes[0].Cmd = "long"
+	long.Processes[0].Start = time.Now().Add(-(18*24 + 16) * time.Hour)
+
+	var buf bytes.Buffer
+	Print(&buf, []model.Binding{short, long}, Options{})
+
+	shortEnd, longEnd := -1, -1
+	for _, line := range strings.Split(buf.String(), "\n") {
+		switch {
+		case strings.HasPrefix(line, "8080"):
+			if i := strings.Index(line, "3m"); i >= 0 {
+				shortEnd = i + len("3m")
+			}
+		case strings.HasPrefix(line, "8081"):
+			if i := strings.Index(line, "18d16h"); i >= 0 {
+				longEnd = i + len("18d16h")
+			}
+		}
+	}
+	if shortEnd < 0 || longEnd < 0 {
+		t.Fatalf("AGE values missing:\n%s", buf.String())
+	}
+	if shortEnd != longEnd {
+		t.Errorf("AGE values not right-aligned: 3m ends at %d, 18d16h ends at %d\n%s", shortEnd, longEnd, buf.String())
+	}
+}
+
 func TestConnectionTableShowsRemote(t *testing.T) {
 	var buf bytes.Buffer
 	Print(&buf, []model.Binding{connectionBinding()}, Options{Connections: true})

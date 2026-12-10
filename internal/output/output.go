@@ -75,6 +75,7 @@ type tableCell struct {
 func writeTable(w io.Writer, bindings []model.Binding, opt Options) {
 	header, rows := buildTable(bindings, opt)
 	rightAlignColumn(header, rows, "CONNS")
+	rightAlignColumn(header, rows, "AGE")
 	if opt.Color {
 		writeColorTable(w, header, rows)
 		return
