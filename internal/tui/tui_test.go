@@ -389,6 +389,30 @@ func TestListenerAgeRightAligned(t *testing.T) {
 	}
 }
 
+func TestListenerConnsRightAligned(t *testing.T) {
+	m := testModel()
+	m.width = 120
+
+	short := testBinding(8080, model.TCP, 1, "short", "dev")
+	short.Conns = 12
+	long := testBinding(8081, model.TCP, 2, "long", "dev")
+	long.Conns = 345
+
+	shortLine := m.rowLine(0, short, 120, false)
+	longLine := m.rowLine(1, long, 120, false)
+
+	shortAt := strings.Index(shortLine, "12")
+	longAt := strings.Index(longLine, "345")
+	if shortAt < 0 || longAt < 0 {
+		t.Fatalf("CONNS values missing:\n%q\n%q", shortLine, longLine)
+	}
+	shortEnd := shortAt + len("12")
+	longEnd := longAt + len("345")
+	if shortEnd != longEnd {
+		t.Fatalf("CONNS values not right-aligned: 12 ends at %d, 345 ends at %d", shortEnd, longEnd)
+	}
+}
+
 func TestLayoutUsesActualAddressWidths(t *testing.T) {
 	m := testModel(
 		testConnection(50001, "8.8.8.8:443", model.Established, 1, "node", "dev"),

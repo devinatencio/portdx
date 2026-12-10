@@ -566,7 +566,7 @@ func (m *Model) columnHeader(w int, connections bool) string {
 			addColRight(r, roleHeader, "AGE", 7)
 		}
 		r.add(roleDefault, " ")
-		addCol(r, roleHeader, "CONNS", 6)
+		addColRight(r, roleHeader, "CONNS", 6)
 	}
 	if l.showNotes {
 		r.add(roleDefault, " ")
@@ -649,7 +649,7 @@ func (m *Model) rowLine(i int, b model.Binding, w int, connections bool) string 
 			addColRight(r, roleDefault, age, 7)
 		}
 		r.add(roleDefault, " ")
-		addCol(r, roleConn, strconv.Itoa(b.Conns), 6)
+		addColRight(r, roleConn, strconv.Itoa(b.Conns), 6)
 	}
 	if l.showNotes {
 		notes := noteText(b)
@@ -1063,10 +1063,10 @@ func (m *Model) leftColumns(w int) string {
 	r.add(roleDefault, " ")
 	addCol(r, roleHeader, "PROCESS", procW)
 	r.add(roleDefault, " ")
-	addCol(r, roleHeader, "CONNS", 5)
+	addColRight(r, roleHeader, "CONNS", 5)
 	if m.appScope {
 		r.add(roleDefault, " ")
-		addCol(r, roleHeader, "APP", 5)
+		addColRight(r, roleHeader, "APP", 5)
 	}
 	return r.finish(m.style, w)
 }
@@ -1166,10 +1166,10 @@ func (m *Model) leftRow(i int, b model.Binding, w int) string {
 	r.add(roleDefault, " ")
 	addCol(r, roleDefault, cmd, procW)
 	r.add(roleDefault, " ")
-	addCol(r, roleConn, strconv.Itoa(b.Conns), 5)
+	addColRight(r, roleConn, strconv.Itoa(b.Conns), 5)
 	if m.appScope {
 		r.add(roleDefault, " ")
-		addCol(r, roleAccent, strconv.Itoa(m.appCount(b)), 5)
+		addColRight(r, roleAccent, strconv.Itoa(m.appCount(b)), 5)
 	}
 
 	if selected && m.focus == paneListeners {
@@ -1523,7 +1523,7 @@ func (m *Model) summaryColumns(w int) string {
 		addCol(r, roleHeader, "GEO", geoW)
 	}
 	r.add(roleDefault, " ")
-	addCol(r, roleHeader, "CONNS", 6)
+	addColRight(r, roleHeader, "CONNS", 6)
 	r.add(roleDefault, " ")
 	addCol(r, roleHeader, "APPS", appW)
 	return r.finish(m.style, w)
@@ -1608,7 +1608,7 @@ func (m *Model) summaryRow(i int, s endpointSummary, w int) string {
 		addCol(r, roleMuted, geo, geoW)
 	}
 	r.add(roleDefault, " ")
-	addCol(r, roleConn, strconv.Itoa(s.Conns), 6)
+	addColRight(r, roleConn, strconv.Itoa(s.Conns), 6)
 	r.add(roleDefault, " ")
 	addCol(r, roleDefault, apps, appW)
 
